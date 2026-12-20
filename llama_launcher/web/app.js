@@ -1,4 +1,4 @@
-/* Llama GUI front end. Talks to Python through window.pywebview.api. */
+/* Llama Launcher front end. Talks to Python through window.pywebview.api. */
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);

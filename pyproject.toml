@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "llama-gui"
+name = "llama-launcher"
 version = "0.1.0"
 description = "A friendly desktop launcher for llama.cpp's llama-server"
 readme = "README.md"
@@ -12,10 +12,10 @@ requires-python = ">=3.10"
 dependencies = ["pywebview>=5", "psutil>=5.9"]
 
 [project.scripts]
-llama-gui = "llama_gui.app:main"
+llama-launcher = "llama_launcher.app:main"
 
 [tool.setuptools]
-packages = ["llama_gui"]
+packages = ["llama_launcher"]
 
 [tool.setuptools.package-data]
-llama_gui = ["web/*", "examples/*", "icon.svg"]
+llama_launcher = ["web/*", "examples/*", "icon.svg"]

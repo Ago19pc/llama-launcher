@@ -8,7 +8,7 @@ import re
 import shutil
 from pathlib import Path
 
-APP_NAME = "llama-gui"
+APP_NAME = "llama-launcher"
 PACKAGE_DIR = Path(__file__).resolve().parent
 EXAMPLES_DIR = PACKAGE_DIR / "examples"
 
@@ -20,7 +20,7 @@ PROJECT_DIR = PACKAGE_DIR.parent
 
 def config_dir() -> Path:
     """All config files live inside the project folder, in config/."""
-    override = os.environ.get("LLAMA_GUI_CONFIG_DIR")
+    override = os.environ.get("LLAMA_LAUNCHER_CONFIG_DIR")
     if override:
         return Path(override).expanduser()
     return PROJECT_DIR / "config"

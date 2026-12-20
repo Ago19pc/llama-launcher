@@ -1,4 +1,4 @@
-# 🦙 Llama GUI
+# 🦙 Llama Launcher
 
 A friendly desktop launcher for [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`.
 Pick a model from a gallery, choose or tweak a configuration, press **Start**, and optionally open
@@ -21,13 +21,13 @@ Pick a model from a gallery, choose or tweak a configuration, press **Start**, a
 ## Run
 
 ```sh
-git clone <this repo> llama-gui
-cd llama-gui
-./llama-gui              # Linux/macOS; Windows: llama-gui.bat
+git clone <this repo> llama-launcher
+cd llama-launcher
+./llama-launcher              # Linux/macOS; Windows: llama-launcher.bat
 ```
 
 The first run creates a `.venv` and installs [pywebview](https://pywebview.flowrl.com).
-On Linux, `./install-desktop-entry.sh` adds Llama GUI to your applications menu.
+On Linux, `./install-desktop-entry.sh` adds Llama Launcher to your applications menu.
 
 On first launch you're asked where llama.cpp and your models folder are.
 
@@ -42,7 +42,7 @@ All settings live in `config/` inside the project folder (git-ignored, so they s
 | `config/state.json` | last selection, recent OpenCode folders (managed by the app) |
 | `config/logs/server.log` | log of the last server run |
 
-Set `LLAMA_GUI_CONFIG_DIR` to keep them somewhere else.
+Set `LLAMA_LAUNCHER_CONFIG_DIR` to keep them somewhere else.
 Press **⟳** in the app after editing a file by hand.
 
 ### `models.json`
@@ -110,14 +110,14 @@ Press **⟳** in the app after editing a file by hand.
 ## OpenCode
 
 The **OpenCode** button appears when `opencode` is installed and lights up once the server is ready.
-It opens OpenCode in a new terminal in the project folder you choose. Llama GUI does not edit your OpenCode
+It opens OpenCode in a new terminal in the project folder you choose. Llama Launcher does not edit your OpenCode
 config; if it doesn't point at the server yet, the app shows the snippet to add to
 `~/.config/opencode/opencode.json`.
 
 ## Terminal
 
 On Linux the first terminal found is used: Ptyxis, GNOME Terminal, Console, Konsole, xfce4-terminal,
-Tilix, WezTerm, kitty, Alacritty, foot, xterm. Set `LLAMA_GUI_TERMINAL` to pick one.
+Tilix, WezTerm, kitty, Alacritty, foot, xterm. Set `LLAMA_LAUNCHER_TERMINAL` to pick one.
 macOS uses Terminal.app; Windows uses Windows Terminal, or a new console window.
 
 ## License

@@ -1,4 +1,4 @@
-"""Llama GUI: the window and the API the web interface calls."""
+"""Llama Launcher: the window and the API the web interface calls."""
 
 from __future__ import annotations
 
@@ -274,7 +274,7 @@ def main():
     t = api._theme
     bg = "#1c1c20" if t.get("dark") else "#f6f6f8"
     window = webview.create_window(
-        "Llama GUI", url=str(WEB_DIR / "index.html"), js_api=api,
+        "Llama Launcher", url=str(WEB_DIR / "index.html"), js_api=api,
         width=1280, height=840, min_size=(900, 600), background_color=bg,
         text_select=True)
     api._window = window
@@ -284,7 +284,7 @@ def main():
 
     window.events.closing += on_closing
     threading.Thread(target=api._watch_theme, daemon=True).start()
-    webview.start(debug=bool(os.environ.get("LLAMA_GUI_DEBUG")),
+    webview.start(debug=bool(os.environ.get("LLAMA_LAUNCHER_DEBUG")),
                   icon=str(Path(__file__).resolve().parent / "icon.svg"))
 
 

@@ -27,7 +27,7 @@ LINUX_TERMINALS = [
 
 
 def find_linux_terminal() -> str | None:
-    preferred = os.environ.get("LLAMA_GUI_TERMINAL") or os.environ.get("TERMINAL")
+    preferred = os.environ.get("LLAMA_LAUNCHER_TERMINAL") or os.environ.get("TERMINAL")
     names = [preferred] if preferred else []
     names += [n for n, _ in LINUX_TERMINALS]
     for n in names:
@@ -57,7 +57,7 @@ def open_in_terminal(cmd: list[str], cwd: str | None = None) -> None:
 
     name = find_linux_terminal()
     if not name:
-        raise RuntimeError("No terminal emulator found. Set LLAMA_GUI_TERMINAL to your terminal's command.")
+        raise RuntimeError("No terminal emulator found. Set LLAMA_LAUNCHER_TERMINAL to your terminal's command.")
     builder = dict(LINUX_TERMINALS)[name]
     # Terminals without a working-directory option still get the right folder via cwd
     subprocess.Popen(builder(cmd, cwd), cwd=cwd, start_new_session=True,

@@ -182,7 +182,7 @@ class ServerManager:
             self._append(line)
         code = proc.wait()
         self.exit_code = code
-        self._append(f"\n[llama-gui] server exited with code {code}\n")
+        self._append(f"\n[llama-launcher] server exited with code {code}\n")
 
     def reset_log_file(self) -> None:
         self.log_file.parent.mkdir(parents=True, exist_ok=True)

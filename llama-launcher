@@ -1,13 +1,13 @@
 #!/bin/sh
-# Start Llama GUI. On first run, creates a virtual environment and installs pywebview.
+# Start Llama Launcher. On first run, creates a virtual environment and installs pywebview.
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 VENV="$DIR/.venv"
 if [ ! -x "$VENV/bin/python" ]; then
-    echo "Setting up Llama GUI (first run)..."
+    echo "Setting up Llama Launcher (first run)..."
     # --system-site-packages lets pywebview use the system's GTK/WebKit bindings on Linux
     python3 -m venv --system-site-packages "$VENV"
     "$VENV/bin/pip" install --quiet pywebview psutil
 fi
 cd "$DIR"
-exec "$VENV/bin/python" -m llama_gui "$@"
+exec "$VENV/bin/python" -m llama_launcher "$@"
