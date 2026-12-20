@@ -18,6 +18,9 @@ from pathlib import Path
 DEFAULT_SETTINGS = {
     "ctx": 8192,
     "ngl": "auto",
+    "fit": "on",
+    "fit_target": 1024,
+    "fit_ctx": 4096,
     "flash_attn": "auto",
     "cache_type_k": "f16",
     "cache_type_v": "f16",
@@ -32,6 +35,8 @@ DEFAULT_SETTINGS = {
     "port": 8080,
     "alias": "local",
     "use_assistant": False,
+    "use_vision": True,
+    "mmproj_offload": True,
     "spec_type": "draft-mtp",
     "draft_n_max": 4,
     "draft_p_min": 0.75,
@@ -53,7 +58,15 @@ def build_command(server_path: str, model: dict, assistant: dict | None, setting
     if s["no_kv_offload"]:
         cmd.append("-nkvo")
     cmd += ["-fa", str(s["flash_attn"])]
-    cmd += ["-c", str(int(s["ctx"]))]
+    # ctx 0 = "Auto": leave -c out so --fit can choose the largest context that fits
+    # (passing -c 0 would tell llama-server to use the full trained context instead)
+    if int(s["ctx"]) > 0:
+        cmd += ["-c", str(int(s["ctx"]))]
+    cmd += ["-fit", str(s["fit"])]
+    if s["fit"] == "on":
+        cmd += ["-fitt", str(int(s["fit_target"]))]
+        if int(s["ctx"]) <= 0:
+            cmd += ["-fitc", str(int(s["fit_ctx"]))]
     cmd += ["-ctk", str(s["cache_type_k"]), "-ctv", str(s["cache_type_v"])]
     cmd += ["-np", str(int(s["parallel"]))]
     if s["jinja"]:
@@ -69,6 +82,10 @@ def build_command(server_path: str, model: dict, assistant: dict | None, setting
                 "--spec-draft-n-max", str(int(s["draft_n_max"])),
                 "--spec-draft-p-min", str(s["draft_p_min"]),
                 "-ngld", str(s["ngld"])]
+    if model.get("mmproj_path") and s["use_vision"]:
+        cmd += ["--mmproj", model["mmproj_path"]]
+        if not s["mmproj_offload"]:
+            cmd.append("--no-mmproj-offload")
     if s["extra_args"].strip():
         cmd += shlex.split(s["extra_args"], posix=os.name != "nt")
     return cmd

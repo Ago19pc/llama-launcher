@@ -15,9 +15,9 @@ let logOffset = 0;
 let lastState = null;
 const imageCache = new Map();
 
-const NUMBER_FIELDS = ["ctx", "parallel", "temp", "top_p", "top_k", "min_p", "port", "draft_n_max", "draft_p_min"];
-const BOOL_FIELDS = ["no_kv_offload", "jinja", "use_assistant"];
-const TEXT_FIELDS = ["ngl", "ngld", "cache_type_k", "cache_type_v", "flash_attn", "host", "alias", "extra_args"];
+const NUMBER_FIELDS = ["ctx", "fit_target", "fit_ctx", "parallel", "temp", "top_p", "top_k", "min_p", "port", "draft_n_max", "draft_p_min"];
+const BOOL_FIELDS = ["no_kv_offload", "jinja", "use_assistant", "use_vision", "mmproj_offload"];
+const TEXT_FIELDS = ["fit", "ngl", "ngld", "cache_type_k", "cache_type_v", "flash_attn", "host", "alias", "extra_args"];
 const SETTING_FIELDS = [...NUMBER_FIELDS, ...BOOL_FIELDS, ...TEXT_FIELDS];
 
 /* ================================================================= theme */
@@ -91,6 +91,21 @@ async function paintCover(el, model, withInitials = true) {
     const ini = el.querySelector(".initials");
     if (ini) ini.remove();
   }
+}
+
+function fmtCtx(n) {
+  if (!n) return null;
+  return n >= 1024 ? `${Math.round(n / 1024)}K` : String(n);
+}
+
+/** "gemma4 · 11.9B · UD-Q4_K_XL · 256K ctx" */
+function metaLine(m, withArch = true) {
+  const x = m && m.meta;
+  if (!x) return "";
+  return [withArch ? x.arch : null, x.params_label, x.quant,
+          x.context_length ? `${fmtCtx(x.context_length)} ctx` : null,
+          x.experts ? `MoE ${x.experts_used || "?"}/${x.experts}` : null]
+    .filter(Boolean).join(" · ");
 }
 
 function models() { return (S && S.models.models) || []; }
@@ -237,13 +252,14 @@ function renderModels() {
     el.style.setProperty("--c", `hsl(${hashHue(m.name)} 70% 55%)`);
     const badges = `<div class="badges">${m.size ? `<span class="badge">${fmtSize(m.size)}</span>` : ""}
       ${fit ? `<span class="badge ${fit.cls}">${fit.text}</span>` : ""}
-      ${m.assistant ? `<span class="badge">＋ assistant</span>` : ""}</div>`;
+      ${m.assistant ? `<span class="badge">＋ assistant</span>` : ""}
+      ${m.mmproj_path ? `<span class="badge">👁 vision</span>` : ""}</div>`;
     el.innerHTML = `<div class="cover"></div>
       <button class="m-edit" title="Edit model">✎</button>
       <div class="body">
         <div class="m-name">${esc(m.name)}</div>
         ${m.description ? `<div class="m-desc">${esc(m.description)}</div>` : ""}
-        <div class="m-meta">${esc(m.file || "")}</div>
+        <div class="m-meta" title="${esc(m.file || "")}">${esc(metaLine(m) || m.file || "")}</div>
         ${m.problems.map(p => `<div class="m-problem">⚠ ${esc(p)}</div>`).join("")}
       </div>`;
     const cover = el.querySelector(".cover");
@@ -297,6 +313,8 @@ function afterSelectionChange(remember) {
   renderConfigs();
   updatePanelHeader();
   updateAssistantGroup();
+  updateVisionGroup();
+  updateCtxWarning();
   updatePreview();
   if (remember) api().remember({ model: selectedModelId, config: activeConfig });
 }
@@ -304,6 +322,7 @@ function afterSelectionChange(remember) {
 function updatePanelHeader() {
   const m = modelById(selectedModelId);
   $("#sel-name").textContent = m ? m.name : (mainModels().length ? "Pick a model" : "Add your first model");
+  $("#sel-meta").textContent = m ? metaLine(m, false) : "";
   $("#sel-config").textContent = activeConfig ? activeConfig + (configDirty ? " · modified" : "") : "Custom settings";
   const cover = $("#sel-cover");
   if (m) { cover.dataset.badges = ""; paintCover(cover, m); cover.querySelector(".initials")?.removeAttribute("class"); }
@@ -347,6 +366,31 @@ function fillAssistantSelect(preferred) {
   updateAssistantGroup();
 }
 
+function updateFitFields() {
+  const on = form.elements.fit.value === "on";
+  form.elements.fit_target.disabled = !on;
+  form.elements.fit_ctx.disabled = !on || Number(form.elements.ctx.value) !== 0;
+}
+
+function updateCtxWarning() {
+  updateFitFields();
+  const m = modelById(selectedModelId);
+  const max = m && m.meta && m.meta.context_length;
+  const ctx = Number(form.elements.ctx.value);
+  const w = $("#ctx-warn");
+  if (max && ctx > max) {
+    w.textContent = `⚠ This model was trained for up to ${fmtCtx(max)} tokens; ${fmtCtx(ctx)} may give poor results.`;
+    w.hidden = false;
+  } else w.hidden = true;
+}
+
+function updateVisionGroup() {
+  const m = modelById(selectedModelId);
+  const has = !!(m && m.mmproj_path);
+  $("#vision-group").hidden = !has;
+  $("#vision-offload").hidden = !form.elements.use_vision.checked;
+}
+
 function updateAssistantGroup() {
   const g = $("#assistant-group");
   const has = assistantModels().length > 0;
@@ -376,6 +420,8 @@ function updatePreview() {
 
 form.addEventListener("input", () => {
   updateAssistantGroup();
+  updateVisionGroup();
+  updateCtxWarning();
   if (activeConfig && !configDirty) { configDirty = true; updatePanelHeader(); }
   updatePreview();
 });
@@ -396,7 +442,7 @@ function openConfigDialog(editing, fresh = false) {
   const a = modelById(currentAssistantId());
   const s = readSettings();
   $("#dlg-config-summary").textContent =
-    `Saves the current settings: ${m.name}${a ? " + " + a.name : ""}, ${Math.round(s.ctx / 1024)}K context, port ${s.port}.`;
+    `Saves the current settings: ${m.name}${a ? " + " + a.name : ""}, ${s.ctx ? Math.round(s.ctx / 1024) + "K" : "auto"} context, port ${s.port}.`;
   $("#dlg-config-error").hidden = true;
   dlg.showModal();
   f.name.focus();
@@ -456,6 +502,7 @@ function openModelDialog(m) {
   f.role.value = m ? m.role : "model";
   f.description.value = m ? m.description : "";
   f.image.value = m ? m.image_path : "";
+  f.mmproj.value = m ? (m.mmproj_path || "") : "";
   f.spec_type.value = m ? (m.spec_type || "") : "";
   f.assistant.innerHTML = `<option value="">None</option>` +
     assistantModels().filter(a => !m || a.id !== m.id).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
@@ -464,6 +511,7 @@ function openModelDialog(m) {
   $("#model-defaults-label").lastChild.textContent = selectedModelId
     ? " Save the current run settings as this model's defaults" : " Save the current run settings as defaults";
   updateModelDialog();
+  showGgufInfo(m ? m.path : "", false);
   $("#dlg-model-error").hidden = true;
   $("#dlg-model").showModal();
 }
@@ -473,21 +521,62 @@ function updateModelDialog() {
   const isAssistant = f.role.value === "assistant";
   f.assistant.closest("label").hidden = isAssistant;
   f.spec_type.closest("label").hidden = !isAssistant;
+  $("#model-mmproj-label").hidden = isAssistant;
   $("#model-defaults-label").hidden = isAssistant;
 }
 $("#form-model").role.addEventListener("change", updateModelDialog);
+$("#form-model").path.addEventListener("change", async e => {
+  const f = $("#form-model"), p = e.target.value.trim();
+  await showGgufInfo(p, true);
+  if (p && !f.mmproj.value) {
+    const mm = await api().find_mmproj(p);
+    if (mm && mm !== p) f.mmproj.value = mm;
+  }
+});
 
 $("#btn-pick-gguf").addEventListener("click", async () => {
   const f = $("#form-model");
   const p = await api().browse("gguf", f.path.value || S.models.models_dir);
   if (!p) return;
   f.path.value = p;
-  if (!f.name.value) {
-    const base = p.split(/[\\/]/).pop().replace(/\.gguf$/i, "").replace(/-0*1-of-\d+$/, "");
-    f.name.value = base.replace(/[-_]+/g, " ");
-    if (/assistant|draft|mtp|eagle/i.test(base)) f.role.value = "assistant";
-    updateModelDialog();
+  await showGgufInfo(p, true);
+  if (!f.mmproj.value) {
+    const mm = await api().find_mmproj(p);
+    if (mm && mm !== p) f.mmproj.value = mm;
   }
+});
+
+async function showGgufInfo(path, fill) {
+  const f = $("#form-model");
+  const box = $("#dlg-model-info");
+  if (!path) { box.hidden = true; return; }
+  const r = await api().gguf_info(path);
+  if (!r.ok) { box.hidden = false; box.className = "gguf-info bad"; box.textContent = "⚠ " + r.error; return; }
+  const x = r.meta;
+  box.className = "gguf-info";
+  box.hidden = false;
+  box.innerHTML = [
+    ["Architecture", x.arch], ["Parameters", x.params_label || x.size_label], ["Quantization", x.quant],
+    ["Max context", x.context_length ? fmtNum(x.context_length) + " tokens" : null], ["Layers", x.layers],
+    ["Experts", x.experts ? `${x.experts_used} of ${x.experts}` : null],
+    ["Chat template", x.chat_template ? "included" : "missing (use --chat-template)"],
+    ["Quantized by", x.quantized_by], ["License", x.license],
+  ].filter(([, v]) => v != null).map(([k, v]) => `<span class="k">${esc(k)}</span><span class="v">${esc(v)}</span>`).join("");
+  if (r.projector) {
+    box.className = "gguf-info bad";
+    box.innerHTML = "⚠ This file is a vision projector (mmproj), not a model. Put it in the “Vision projector” field of its model.";
+    return;
+  }
+  if (fill) {
+    if (!f.name.value) f.name.value = r.name;
+    if (!editingModel) { f.role.value = r.role; updateModelDialog(); }
+  }
+}
+
+$("#btn-pick-mmproj").addEventListener("click", async () => {
+  const f = $("#form-model");
+  const p = await api().browse("gguf", f.mmproj.value || f.path.value || S.models.models_dir);
+  if (p) f.mmproj.value = p;
 });
 
 $("#btn-pick-image").addEventListener("click", async () => {
@@ -506,6 +595,7 @@ $("#form-model").addEventListener("submit", async e => {
     description: f.description.value.trim(),
     path: f.path.value.trim(),
     image: f.image.value.trim(),
+    mmproj: isAssistant ? "" : f.mmproj.value.trim(),
     role: f.role.value,
     assistant: isAssistant ? "" : f.assistant.value,
     spec_type: isAssistant ? f.spec_type.value : "",
@@ -565,6 +655,8 @@ async function poll() {
     logOffset = r.offset;
     if (r.log) appendLog(r.log);
     renderStatus(r.status);
+    renderDownloads(r.downloads);
+    if (currentView === "chat") renderChatHeader();
   } catch (e) { /* window closing */ }
   finally { poll.busy = false; }
 }
@@ -666,6 +758,366 @@ async function launchOpencode(folder) {
 $("#btn-reload").addEventListener("click", async () => { imageCache.clear(); await refresh(); toast("Reloaded"); });
 $("#btn-config-folder").addEventListener("click", () => api().open_config_folder());
 $("#btn-models-folder").addEventListener("click", () => api().open_models_folder());
+
+/* ========================================================= hugging face */
+let hfRepo = null;
+
+function fmtCount(n) {
+  if (n == null) return "";
+  return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n);
+}
+
+function hfShow(view) {
+  $("#hf-search-view").hidden = view !== "search";
+  $("#hf-files-view").hidden = view !== "files";
+  $("#hf-back").hidden = view !== "files";
+  if (view === "search") $("#hf-title").textContent = "Download from Hugging Face";
+}
+
+$("#btn-hf").addEventListener("click", () => {
+  hfShow("search");
+  $("#dlg-hf").showModal();
+  $("#hf-query").focus();
+  if (!$("#hf-results").children.length) hfSearch("gguf");
+});
+$("#hf-back").addEventListener("click", () => hfShow("search"));
+$("#hf-go").addEventListener("click", () => hfSearch($("#hf-query").value));
+$("#hf-query").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); hfSearch(e.target.value); } });
+
+async function hfSearch(q) {
+  q = (q || "").trim();
+  if (!q) return;
+  const box = $("#hf-results");
+  box.innerHTML = `<div class="hf-loading">Searching…</div>`;
+  // a full repo id goes straight to its files
+  if (/^[\w.-]+\/[\w.-]+$/.test(q) && q !== "gguf") {
+    const r = await api().hf_files(q);
+    if (r.ok) return hfOpenRepo(q, r);
+  }
+  const r = await api().hf_search(q === "gguf" ? "" : q);
+  if (!r.ok) { box.innerHTML = `<div class="hf-loading">⚠ ${esc(r.error)}</div>`; return; }
+  if (!r.results.length) { box.innerHTML = `<div class="hf-loading">No GGUF models found.</div>`; return; }
+  box.innerHTML = "";
+  for (const m of r.results) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "hf-item";
+    const [owner, name] = m.id.split("/");
+    b.innerHTML = `<span><div class="t">${esc(name)}</div><div class="s">${esc(owner)}${m.pipeline ? " · " + esc(m.pipeline) : ""}</div></span>
+      <span class="r"><span class="chip">⬇ ${fmtCount(m.downloads)}</span><span class="chip">♥ ${fmtCount(m.likes)}</span></span>`;
+    b.addEventListener("click", () => hfOpenRepo(m.id));
+    box.appendChild(b);
+  }
+}
+
+async function hfOpenRepo(repo, preloaded) {
+  hfRepo = repo;
+  hfShow("files");
+  $("#hf-title").textContent = repo;
+  const box = $("#hf-files");
+  box.innerHTML = `<div class="hf-loading">Loading files…</div>`;
+  const r = preloaded || await api().hf_files(repo);
+  if (!r.ok) { box.innerHTML = `<div class="hf-loading">⚠ ${esc(r.error)}</div>`; return; }
+
+  const proj = $("#hf-proj");
+  proj.innerHTML = `<option value="">None</option>` + r.projectors.map(p =>
+    `<option value="${esc(p.path)}">${esc(p.name)} · ${fmtSize(p.size)}</option>`).join("");
+  if (r.projectors.length) proj.value = r.projectors[0].path;
+  $("#hf-proj-label").hidden = !r.projectors.length;
+
+  const assistants = r.models.filter(g => g.assistant);
+  const mains = r.models.filter(g => !g.assistant);
+  const asst = $("#hf-asst");
+  asst.innerHTML = `<option value="">None</option>` + assistants.map(g =>
+    `<option value="${esc(g.key)}">${esc(g.name)} · ${fmtSize(g.size)}</option>`).join("");
+  const q8 = assistants.find(g => g.quant === "Q8_0");
+  asst.value = q8 ? q8.key : "";
+  $("#hf-asst-label").hidden = !assistants.length;
+  $("#hf-extras").hidden = !r.projectors.length && !assistants.length;
+
+  box.innerHTML = "";
+  const section = (title, groups, isAssistant) => {
+    if (!groups.length) return;
+    const h = document.createElement("div");
+    h.className = "hf-section";
+    h.textContent = title;
+    box.appendChild(h);
+    for (const g of groups) {
+      const fit = isAssistant ? null : fitInfo(g.size);
+      const row = document.createElement("div");
+      row.className = "hf-item hf-file";
+      row.innerHTML = `<span class="q">${esc(g.quant || "?")}</span>
+        <span><div class="t" title="${esc(g.key)}">${esc(g.name)}</div>
+          <div class="s">${fmtSize(g.size)}${g.parts > 1 ? ` · ${g.parts} parts` : ""}</div></span>
+        <span class="r">${fit ? `<span class="chip ${fit.cls}">${fit.text}</span>` : ""}
+          <button type="button" class="btn small primary">Download</button></span>`;
+      row.querySelector("button").addEventListener("click", () => hfDownload(g, isAssistant));
+      box.appendChild(row);
+    }
+  };
+  section("Models", mains, false);
+  section("Assistant / draft models", assistants, true);
+  if (!r.models.length) box.innerHTML = `<div class="hf-loading">This repository has no GGUF files.</div>`;
+  hfOpenRepo.data = r;
+}
+
+async function hfDownload(g, isAssistant) {
+  const data = hfOpenRepo.data;
+  const projector = isAssistant ? null : ($("#hf-proj").value || null);
+  const asstKey = isAssistant ? "" : $("#hf-asst").value;
+  const asstGroup = asstKey ? data.models.find(x => x.key === asstKey) : null;
+  const r = await api().hf_download(hfRepo, g.files, projector, asstGroup ? asstGroup.files : [], isAssistant);
+  if (!r.ok) return toast(r.error, true);
+  $("#dlg-hf").close();
+  showView("models");
+  toast(`Downloading ${g.name}`);
+}
+
+const seenDone = new Set();
+function renderDownloads(list) {
+  const box = $("#downloads");
+  if (!box) return;
+  if (!list || !list.length) { box.innerHTML = ""; return; }
+  box.innerHTML = "";
+  for (const d of list) {
+    const pct = d.total ? Math.min(100, 100 * d.done / d.total) : 0;
+    const eta = d.speed > 0 ? fmtDuration((d.total - d.done) / d.speed) : "";
+    const name = (d.extra && d.extra.model_file) || d.repo;
+    const el = document.createElement("div");
+    el.className = "dl" + (d.state === "error" ? " error" : "");
+    const status = {
+      downloading: `${fmtBytes(d.done)} of ${fmtBytes(d.total)} · ${pct.toFixed(0)}%${d.speed ? ` · ${fmtRate(d.speed)}` : ""}${eta ? ` · ${eta} left` : ""}`,
+      done: d.error ? `⚠ ${d.error}` : "✓ Done, added to your models",
+      cancelled: `Cancelled at ${pct.toFixed(0)}% (download again to resume)`,
+      error: `⚠ ${d.error || "failed"}`,
+    }[d.state] || d.state;
+    el.innerHTML = `<span><div class="t">⬇ ${esc(name)}</div><div class="s">${esc(status)}</div></span>
+      <button class="btn small ghost">${d.state === "downloading" ? "Cancel" : "Dismiss"}</button>
+      <div class="bar"><span style="width:${d.state === "done" ? 100 : pct}%"></span></div>`;
+    el.querySelector("button").addEventListener("click", async () => {
+      if (d.state === "downloading") await api().hf_cancel(d.id);
+      else await api().hf_dismiss(d.id);
+      poll();
+    });
+    box.appendChild(el);
+    if (d.state === "done" && !seenDone.has(d.id)) {
+      seenDone.add(d.id);
+      refresh().then(() => { if (d.result && d.result.id && !d.extra.is_assistant) selectModel(d.result.id); });
+      toast(`${name} is ready`);
+    }
+  }
+}
+
+/* ================================================================== chat */
+const chatHistory = [];       // {role, content, images, reasoning, stats}
+let chatStream = null;        // {id, el, msg, cOff, rOff}
+let chatAttachments = [];     // data: URLs
+
+/** Small, safe Markdown renderer: everything is escaped first; links stay as text. */
+function md(text) {
+  const blocks = [];
+  text = text.replace(/```([\w+-]*)\n?([\s\S]*?)(```|$)/g, (_, lang, code) => {
+    blocks.push(`<pre><button class="copy" type="button">Copy</button><code>${esc(code.replace(/\n$/, ""))}</code></pre>`);
+    return `\u0000${blocks.length - 1}\u0000`;
+  });
+  const inline = t => esc(t)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '$1 <span class="muted">($2)</span>');
+  const out = [];
+  let list = null, para = [];
+  const flushPara = () => { if (para.length) { out.push(`<p>${para.map(inline).join("<br>")}</p>`); para = []; } };
+  const flushList = () => { if (list) { out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`); list = null; } };
+  for (const line of text.split("\n")) {
+    const blk = line.match(/^\u0000(\d+)\u0000$/);
+    const h = line.match(/^(#{1,4})\s+(.*)/);
+    const ul = line.match(/^\s*[-*+]\s+(.*)/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)/);
+    const bq = line.match(/^>\s?(.*)/);
+    if (blk) { flushPara(); flushList(); out.push(blocks[+blk[1]]); }
+    else if (h) { flushPara(); flushList(); out.push(`<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>`); }
+    else if (ul || ol) {
+      flushPara();
+      const tag = ul ? "ul" : "ol";
+      if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
+      list.items.push((ul || ol)[1]);
+    }
+    else if (bq) { flushPara(); flushList(); out.push(`<blockquote>${inline(bq[1])}</blockquote>`); }
+    else if (!line.trim()) { flushPara(); flushList(); }
+    else { flushList(); para.push(line); }
+  }
+  flushPara(); flushList();
+  return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[+i]);
+}
+
+$("#chat-messages").addEventListener("click", e => {
+  const b = e.target.closest(".copy");
+  if (!b) return;
+  navigator.clipboard.writeText(b.nextElementSibling.textContent).then(() => {
+    b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1200);
+  });
+});
+
+function chatStatsText(t) {
+  if (!t) return "";
+  const parts = [];
+  if (t.predicted_per_second) parts.push(`${t.predicted_per_second.toFixed(1)} tok/s`);
+  if (t.predicted_n) parts.push(`${t.predicted_n} tokens`);
+  if (t.predicted_ms != null) parts.push(`${((t.predicted_ms + (t.prompt_ms || 0)) / 1000).toFixed(1)} s`);
+  if (t.draft_n) parts.push(`assistant accepted ${Math.round(100 * t.draft_n_accepted / t.draft_n)}%`);
+  return parts.join(" · ");
+}
+
+function renderMsg(m) {
+  const el = document.createElement("div");
+  el.className = `msg ${m.role}`;
+  if (m.role === "user") {
+    el.innerHTML = `<div class="bubble">${(m.images || []).map(u => `<img src="${u}" alt="">`).join("")}${esc(m.content)}</div>`;
+  } else {
+    el.innerHTML = `<details class="thinking" hidden><summary>Thinking…</summary><div class="body"></div></details>
+      <div class="bubble md"></div><div class="stats"></div>`;
+    fillAssistant(el, m, false);
+  }
+  return el;
+}
+
+function fillAssistant(el, m, streaming) {
+  const th = el.querySelector(".thinking");
+  if (m.reasoning) {
+    th.hidden = false;
+    th.querySelector(".body").textContent = m.reasoning;
+    th.querySelector("summary").textContent = streaming && !m.content ? "Thinking…" : `Thought for ${m.reasoning.split(/\s+/).length} words`;
+    if (streaming && !m.content) th.open = true;
+    else if (streaming && th.dataset.auto !== "closed") { th.open = false; th.dataset.auto = "closed"; }
+  }
+  const bubble = el.querySelector(".bubble");
+  bubble.innerHTML = m.content ? md(m.content) : (streaming ? "" : "<span class='muted'>(no answer)</span>");
+  bubble.classList.toggle("cursor", streaming);
+  bubble.hidden = !m.content && streaming && !!m.reasoning;
+  el.querySelector(".stats").innerHTML = m.error ? `<span class="error">⚠ ${esc(m.error)}</span>` : esc(m.stats || "");
+}
+
+function chatScroll(force) {
+  const box = $("#chat-messages");
+  if (force || box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
+}
+
+function renderChatHeader() {
+  const running = lastState && lastState.state === "ready";
+  $("#chat-model").textContent = running ? `${lastState.model}${lastState.assistant ? " + assistant" : ""}`
+    : (lastState && ["loading", "starting"].includes(lastState.state) ? "Loading model…" : "No model running");
+  $("#chat-attach").hidden = !(running && lastState.vision);
+  if (!chatStream) $("#chat-send").disabled = !running;
+}
+
+async function chatSend() {
+  if (chatStream) {           // Stop
+    await api().chat_stop(chatStream.id);
+    return;
+  }
+  const input = $("#chat-input");
+  const text = input.value.trim();
+  if (!text && !chatAttachments.length) return;
+  const user = { role: "user", content: text, images: chatAttachments };
+  chatHistory.push(user);
+  chatAttachments = [];
+  renderAttachments();
+  input.value = "";
+  autosize();
+  $("#chat-empty").hidden = true;
+  $("#chat-messages").appendChild(renderMsg(user));
+
+  const messages = [];
+  const sys = $("#chat-system-text").value.trim();
+  if (sys) messages.push({ role: "system", content: sys });
+  for (const m of chatHistory) {
+    if (m.role === "user" && m.images && m.images.length) {
+      messages.push({ role: "user", content: [
+        ...m.images.map(u => ({ type: "image_url", image_url: { url: u } })),
+        ...(m.content ? [{ type: "text", text: m.content }] : []) ] });
+    } else if (m.role === "user" || m.content) {
+      messages.push({ role: m.role, content: m.content });
+    }
+  }
+  const r = await api().chat_send(messages, {});
+  const msg = { role: "assistant", content: "", reasoning: "" };
+  const el = renderMsg(msg);
+  $("#chat-messages").appendChild(el);
+  chatScroll(true);
+  if (!r.ok) { msg.error = r.error; fillAssistant(el, msg, false); return; }
+  chatHistory.push(msg);
+  chatStream = { id: r.id, el, msg, cOff: 0, rOff: 0 };
+  $("#chat-send").textContent = "Stop";
+  $("#chat-send").classList.add("stop");
+  chatTick();
+}
+
+async function chatTick() {
+  const st = chatStream;
+  if (!st) return;
+  const p = await api().chat_poll(st.id, st.cOff, st.rOff);
+  if (!p) { chatStream = null; return; }
+  st.msg.content += p.content; st.msg.reasoning += p.reasoning;
+  st.cOff = p.content_len; st.rOff = p.reasoning_len;
+  if (p.done) {
+    st.msg.stats = chatStatsText(p.timings) + (p.stopped ? " · stopped" : "") +
+      (p.finish_reason === "length" ? " · cut off (length limit)" : "");
+    st.msg.error = p.error;
+    fillAssistant(st.el, st.msg, false);
+    chatStream = null;
+    $("#chat-send").textContent = "Send";
+    $("#chat-send").classList.remove("stop");
+    renderChatHeader();
+    chatScroll();
+    return;
+  }
+  if (p.content || p.reasoning) { fillAssistant(st.el, st.msg, true); chatScroll(); }
+  setTimeout(chatTick, 120);
+}
+
+function autosize() {
+  const t = $("#chat-input");
+  t.style.height = "auto";
+  t.style.height = Math.min(180, t.scrollHeight + 2) + "px";
+}
+
+function renderAttachments() {
+  const box = $("#chat-attachments");
+  box.innerHTML = "";
+  chatAttachments.forEach((u, i) => {
+    const a = document.createElement("div");
+    a.className = "att";
+    a.style.backgroundImage = `url("${u}")`;
+    a.innerHTML = `<button type="button" title="Remove">✕</button>`;
+    a.querySelector("button").addEventListener("click", () => { chatAttachments.splice(i, 1); renderAttachments(); });
+    box.appendChild(a);
+  });
+}
+
+$("#chat-send").addEventListener("click", chatSend);
+$("#chat-input").addEventListener("input", autosize);
+$("#chat-input").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!chatStream) chatSend(); }
+});
+$("#chat-attach").addEventListener("click", async () => {
+  const p = await api().browse("image", "");
+  if (!p) return;
+  const url = await api().get_image(p);
+  if (!url) return toast("Couldn't read that image (max 8 MB)", true);
+  chatAttachments.push(url);
+  renderAttachments();
+});
+$("#chat-clear").addEventListener("click", async () => {
+  if (chatStream) await api().chat_stop(chatStream.id);
+  chatHistory.length = 0;
+  $("#chat-messages").innerHTML = "";
+  const empty = document.createElement("div");
+  empty.className = "chat-empty"; empty.id = "chat-empty";
+  empty.innerHTML = `<div class="chat-empty-logo">🦙</div><div>Start a model, then say hi.</div>`;
+  $("#chat-messages").appendChild(empty);
+});
+$("#chat-system-btn").addEventListener("click", () => { $("#chat-system").hidden = !$("#chat-system").hidden; });
 
 /* =============================================================== monitor */
 const HISTORY = 120;  // seconds kept in the charts
@@ -932,8 +1384,8 @@ function fmtDuration(s) {
 function showView(view) {
   currentView = view;
   $$(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === view));
-  $("#view-models").hidden = view !== "models";
-  $("#view-monitor").hidden = view !== "monitor";
+  for (const v of ["models", "chat", "monitor"]) $(`#view-${v}`).hidden = view !== v;
+  if (view === "chat") { renderChatHeader(); $("#chat-input").focus(); }
   if (view === "monitor" && lastMetrics) renderMonitor(lastMetrics);
 }
 $$(".tab").forEach(t => t.addEventListener("click", () => showView(t.dataset.view)));

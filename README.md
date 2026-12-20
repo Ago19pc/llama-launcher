@@ -12,6 +12,13 @@ Pick a model from a gallery, choose or tweak a configuration, press **Start**, a
   of every reply, read from llama-server's own log and `/slots` endpoint (no `--metrics` flag needed)
 - **Monitor**: CPU, per-core load, RAM, GPU utilization, VRAM, temperature and power, disk and network,
   context usage, and the llama-server process itself, with live charts
+- **Built-in chat**: streaming answers, collapsible thinking, system prompt, image input for vision models,
+  and the speed of every reply
+- **Hugging Face downloads**: search GGUF models, pick a quantization (with a VRAM fit hint), optionally
+  grab the vision projector and MTP assistant too; resumable, and added to the gallery when done
+- **Vision models**: link an `mmproj` projector to a model (found automatically next to it)
+- **Model details read from the GGUF file**: architecture, parameters, quantization, maximum context
+- **Auto-fit**: let llama-server size GPU layers and context to your memory (`-fit`)
 - **OpenCode** launcher connected to the running server
 - Live server log in the app, or popped out to a terminal
 - Light/dark mode and accent color follow your system, live (Linux, Windows, macOS)
@@ -86,6 +93,7 @@ Press **⟳** in the app after editing a file by hand.
 | `name`, `file` | required |
 | `folder` | relative to `models_dir`, or an absolute path |
 | `image` | relative to `folder`, or absolute; optional, a colorful placeholder is used otherwise |
+| `mmproj` | vision projector file, relative to `folder` or absolute; optional |
 | `role` | `"assistant"` for draft/MTP models: they don't get a card, they appear in the assistant picker |
 | `assistant` | id of the assistant model used by default with this model |
 | `spec_type` | for assistants: `draft-mtp` (default), `draft-simple`, `draft-eagle3`, ... |
@@ -109,9 +117,15 @@ Press **⟳** in the app after editing a file by hand.
 
 ### Settings keys
 
-`ctx`, `ngl`, `flash_attn` (`auto`/`on`/`off`), `cache_type_k`, `cache_type_v`, `no_kv_offload`,
+`ctx` (`0` = Auto: let `-fit` choose), `fit` (`on`/`off`), `fit_target` (MiB to keep free), `fit_ctx`
+(smallest Auto context), `use_vision`, `mmproj_offload`, `ngl`, `flash_attn` (`auto`/`on`/`off`), `cache_type_k`, `cache_type_v`, `no_kv_offload`,
 `parallel`, `temp`, `top_p`, `top_k`, `min_p`, `jinja`, `host`, `port`, `alias`,
 `draft_n_max`, `draft_p_min`, `ngld`, `extra_args` (any other llama-server flags, as one string).
+
+## Hugging Face
+
+Downloads go to `models_dir/<repository name>/`. Gated models (Llama, some Gemma releases) need you to accept
+the license on huggingface.co and a token: set `HF_TOKEN`, or log in once with `hf auth login`.
 
 ## OpenCode
 

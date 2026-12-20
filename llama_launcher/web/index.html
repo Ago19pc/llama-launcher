@@ -21,6 +21,7 @@
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-view="models" role="tab">Models</button>
+      <button class="tab" data-view="chat" role="tab">Chat</button>
       <button class="tab" data-view="monitor" role="tab">Monitor</button>
     </nav>
     <div class="mini-stats" id="mini-stats" title="Open the monitor"></div>
@@ -34,6 +35,33 @@
   <div id="banner" class="banner" hidden></div>
 
   <main class="layout">
+    <section class="content chat-view" id="view-chat" hidden>
+      <div class="chat-head">
+        <h2>Chat</h2>
+        <span class="hint" id="chat-model">No model running</span>
+        <div class="spacer"></div>
+        <button class="btn small ghost" id="chat-system-btn">System prompt</button>
+        <button class="btn small ghost" id="chat-clear">New chat</button>
+      </div>
+      <div class="chat-system" id="chat-system" hidden>
+        <textarea id="chat-system-text" rows="3" placeholder="Optional instructions for the model, e.g. “You are a concise assistant.”"></textarea>
+      </div>
+      <div class="chat-messages" id="chat-messages">
+        <div class="chat-empty" id="chat-empty">
+          <div class="chat-empty-logo">🦙</div>
+          <div>Start a model, then say hi.</div>
+        </div>
+      </div>
+      <div class="chat-composer">
+        <div class="chat-attachments" id="chat-attachments"></div>
+        <div class="chat-input-row">
+          <button class="icon-btn" id="chat-attach" title="Attach an image (vision models)" hidden>📎</button>
+          <textarea id="chat-input" rows="1" placeholder="Message the model…  (Enter to send, Shift+Enter for a new line)"></textarea>
+          <button class="btn primary" id="chat-send">Send</button>
+        </div>
+      </div>
+    </section>
+
     <section class="content" id="view-monitor" hidden>
       <div class="section-head">
         <h2>Monitor</h2>
@@ -108,7 +136,9 @@
       <div class="section-head">
         <h2>Models</h2>
         <span class="hint" id="vram-hint"></span>
+        <button class="btn small ghost head-btn" id="btn-hf">⬇ Download from Hugging Face</button>
       </div>
+      <div id="downloads" class="downloads"></div>
       <div id="models" class="model-grid"></div>
     </section>
 
@@ -119,6 +149,7 @@
           <div>
             <div class="eyebrow" id="sel-config">No configuration</div>
             <div class="sel-name" id="sel-name">Pick a model</div>
+            <div class="sel-meta" id="sel-meta"></div>
           </div>
         </div>
 
@@ -140,11 +171,23 @@
             </div>
           </fieldset>
 
+          <fieldset class="group" id="vision-group" hidden>
+            <label class="switch-row">
+              <span><b>👁 Vision</b><small>Let the model see images (loads the projector)</small></span>
+              <input type="checkbox" name="use_vision" class="switch">
+            </label>
+            <label class="switch-row small" id="vision-offload">
+              <span>Run projector on GPU <small>(off = keep it in RAM, saves VRAM)</small></span>
+              <input type="checkbox" name="mmproj_offload" class="switch">
+            </label>
+          </fieldset>
+
           <details class="group" open>
             <summary>Context &amp; memory</summary>
             <div class="row">
               <label>Context size
                 <select name="ctx">
+                  <option value="0">Auto (fit)</option>
                   <option value="2048">2K</option><option value="4096">4K</option>
                   <option value="8192">8K</option><option value="16384">16K</option>
                   <option value="32768">32K</option><option value="65536">64K</option>
@@ -152,6 +195,14 @@
                 </select>
               </label>
               <label>GPU layers <input type="text" name="ngl" placeholder="auto"></label>
+            </div>
+            <p class="field-warn" id="ctx-warn" hidden></p>
+            <div class="row three">
+              <label title="Let llama-server lower GPU layers (and an Auto context) until everything fits">Auto-fit
+                <select name="fit"><option value="on">on</option><option value="off">off</option></select>
+              </label>
+              <label title="VRAM to leave free per GPU, in MiB">Keep free (MiB) <input type="number" name="fit_target" min="0" step="128"></label>
+              <label title="Smallest context Auto may choose">Min. context <input type="number" name="fit_ctx" min="512" step="512"></label>
             </div>
             <div class="row">
               <label>KV cache K
@@ -263,7 +314,11 @@
         <select name="role"><option value="model">Main model</option><option value="assistant">Assistant / draft model</option></select>
       </label>
     </div>
+    <div class="gguf-info" id="dlg-model-info" hidden></div>
     <label>Short description <input name="description" type="text"></label>
+    <label id="model-mmproj-label">Vision projector <small class="muted">(optional, an mmproj .gguf for image input)</small>
+      <div class="input-btn"><input name="mmproj" type="text" placeholder="none"><button type="button" class="btn" id="btn-pick-mmproj">Browse</button></div>
+    </label>
     <label>Cover image <small class="muted">(optional)</small>
       <div class="input-btn"><input name="image" type="text"><button type="button" class="btn" id="btn-pick-image">Browse</button></div>
     </label>
@@ -312,6 +367,37 @@
       <div class="spacer"></div>
       <button type="button" class="btn primary" id="btn-oc-browse">Choose folder…</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-hf" class="dialog wide">
+  <form method="dialog" autocomplete="off" onsubmit="return false">
+    <div class="hf-head">
+      <button type="button" class="icon-btn" id="hf-back" title="Back" hidden>←</button>
+      <h3 id="hf-title">Download from Hugging Face</h3>
+      <div class="spacer"></div>
+      <button type="button" class="icon-btn" data-close title="Close">✕</button>
+    </div>
+    <div id="hf-search-view">
+      <div class="input-btn">
+        <input type="text" id="hf-query" placeholder="Search models, e.g. qwen3 coder, gemma 4, or paste a repo id">
+        <button type="button" class="btn primary" id="hf-go">Search</button>
+      </div>
+      <div id="hf-results" class="hf-list"></div>
+    </div>
+    <div id="hf-files-view" hidden>
+      <div class="row" id="hf-extras">
+        <label id="hf-proj-label">👁 Vision projector
+          <select id="hf-proj"></select>
+        </label>
+        <label id="hf-asst-label">⚡ Assistant (draft/MTP)
+          <select id="hf-asst"></select>
+        </label>
+      </div>
+      <div id="hf-files" class="hf-list"></div>
+    </div>
+    <p class="muted small hf-note">Files go to your models folder and are added to the gallery when finished.
+      Gated models need a token in <code>HF_TOKEN</code>.</p>
   </form>
 </dialog>
 

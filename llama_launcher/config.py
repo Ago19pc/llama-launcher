@@ -8,6 +8,8 @@ import re
 import shutil
 from pathlib import Path
 
+from . import gguf
+
 APP_NAME = "llama-launcher"
 PACKAGE_DIR = Path(__file__).resolve().parent
 EXAMPLES_DIR = PACKAGE_DIR / "examples"
@@ -40,6 +42,17 @@ def state_file() -> Path:
 
 def logs_dir() -> Path:
     return config_dir() / "logs"
+
+
+_meta_cache: gguf.MetaCache | None = None
+
+
+def model_meta(path: str) -> dict | None:
+    """Details read from the GGUF header, cached in config/gguf-cache.json."""
+    global _meta_cache
+    if _meta_cache is None or _meta_cache.cache_file.parent != config_dir():
+        _meta_cache = gguf.MetaCache(config_dir() / "gguf-cache.json")
+    return _meta_cache.get(path)
 
 
 def expand(path: str | os.PathLike, base: Path | None = None) -> Path:
@@ -168,6 +181,12 @@ def load_models() -> dict:
             fpath = expand(m["file"], folder)
             m["path"] = str(fpath)
             if fpath.is_file():
+                meta = model_meta(str(fpath))
+                if meta and not meta.get("error"):
+                    meta["params_label"] = gguf.human_params(meta.get("params")) or meta.get("size_label")
+                    m["meta"] = meta
+                elif meta:
+                    problems.append(f"can't read GGUF header: {meta['error']}")
                 m["size"] = fpath.stat().st_size
                 # split GGUFs: count every shard
                 if "-00001-of-" in fpath.name:
@@ -178,6 +197,12 @@ def load_models() -> dict:
                 problems.append(f"file not found: {fpath}")
 
         m["image_path"] = str(expand(m["image"], folder)) if m.get("image") else ""
+        m["mmproj_path"] = ""
+        if m.get("mmproj"):
+            mp = expand(m["mmproj"], folder)
+            m["mmproj_path"] = str(mp)
+            if not mp.is_file():
+                problems.append(f"vision projector not found: {mp}")
         m["problems"] = problems
         result["models"].append(m)
 
@@ -201,7 +226,7 @@ def _raw_models() -> dict:
     return data
 
 
-KNOWN_KEYS = ("id", "name", "description", "folder", "file", "image", "role",
+KNOWN_KEYS = ("id", "name", "description", "folder", "file", "mmproj", "image", "role",
               "assistant", "spec_type", "defaults")
 
 
@@ -224,14 +249,15 @@ def save_model(entry: dict, original_id: str | None = None) -> str:
         except ValueError:
             entry["folder"] = str(p.parent)
         entry["file"] = p.name
-    if entry.get("image"):
-        img = expand(entry["image"])
-        folder = expand(entry.get("folder", ""), models_dir)
-        try:
-            img.relative_to(models_dir)
-            entry["image"] = os.path.relpath(img, folder).replace(os.sep, "/")
-        except ValueError:
-            entry["image"] = str(img)
+    folder = expand(entry.get("folder", ""), models_dir)
+    for key in ("image", "mmproj"):
+        if entry.get(key):
+            f = expand(entry[key])
+            try:
+                f.relative_to(models_dir)
+                entry[key] = os.path.relpath(f, folder).replace(os.sep, "/")
+            except ValueError:
+                entry[key] = str(f)
 
     if not entry.get("name") or not entry.get("file"):
         raise ValueError("A model needs at least a name and a file")
@@ -266,6 +292,22 @@ def save_model(entry: dict, original_id: str | None = None) -> str:
         models[idx] = ordered
     write_json(models_file(), data)
     return ordered["id"]
+
+
+def find_mmproj(model_path: str) -> str | None:
+    """A vision projector (*mmproj*.gguf) in the same folder as the model, if there is one."""
+    folder = expand(model_path).parent
+    if not folder.is_dir():
+        return None
+    candidates = sorted(p for p in folder.glob("*.gguf") if "mmproj" in p.name.lower())
+    if not candidates:
+        return None
+    # prefer F16/BF16 projectors, the usual recommendation
+    for pref in ("f16", "bf16"):
+        for c in candidates:
+            if pref in c.name.lower():
+                return str(c)
+    return str(candidates[0])
 
 
 def delete_model(model_id: str) -> None:

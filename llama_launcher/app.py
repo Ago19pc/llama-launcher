@@ -6,6 +6,7 @@ import base64
 import json
 import mimetypes
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -14,10 +15,22 @@ from pathlib import Path
 
 import webview
 
-from . import config, metrics, server, terminal, theme
+from . import chat, config, hf, metrics, server, terminal, theme
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+
+def suggest_name(filename: str) -> str:
+    """'SmolLM2-135M-Instruct-IQ3_XS.gguf' -> 'SmolLM2 135M Instruct'."""
+    from .gguf import QUANT_IN_NAME
+    stem = filename.rsplit(".gguf", 1)[0]
+    stem = re.sub(r"-\d{5}-of-\d{5}$", "", stem)
+    m = QUANT_IN_NAME.search(stem)
+    if m and m.start(1) > 0:
+        stem = stem[:m.start(1)]
+    stem = re.sub(r"[-_.]+", " ", stem).strip()
+    return stem or filename
 
 
 def _ok(**data):
@@ -36,6 +49,8 @@ class Api:
         self._theme = theme.detect()
         self._monitor = metrics.Monitor(self._server_info)
         self._manager.on_line = self._monitor.tokens.feed
+        self._downloads = hf.DownloadManager(on_complete=self._register_download)
+        self._chat = chat.ChatManager()
 
     def _server_info(self):
         st = self._manager.status()
@@ -138,6 +153,107 @@ class Api:
             return _err(e)
 
     # ----------------------------------------------------------------- models
+    def gguf_info(self, path):
+        """Details of a .gguf file plus a suggested display name and role, for the Add model dialog."""
+        meta = config.model_meta(path)
+        if not meta or meta.get("error"):
+            return {"ok": False, "error": (meta or {}).get("error", "file not found")}
+        name = suggest_name(Path(path).name)
+        arch = meta.get("arch") or ""
+        role = "assistant" if (arch.endswith("-assistant") or "draft" in Path(path).name.lower()
+                               or "mtp" in Path(path).name.lower() or "eagle" in arch) else "model"
+        return {"ok": True, "meta": meta, "name": name, "role": role, "projector": meta.get("projector")}
+
+    # --------------------------------------------------------------- chat
+    def chat_send(self, messages, options=None):
+        st = self._manager.status()
+        if st.get("state") != "ready":
+            return _err("Start a model first, and wait until it's ready")
+        try:
+            return _ok(id=self._chat.start(st["port"], messages, options or {}))
+        except Exception as e:
+            return _err(e)
+
+    def chat_poll(self, sid, content_from=0, reasoning_from=0):
+        return self._chat.poll(sid, int(content_from), int(reasoning_from))
+
+    def chat_stop(self, sid):
+        self._chat.stop(sid)
+        return _ok()
+
+    # ------------------------------------------------------- hugging face
+    def hf_search(self, query):
+        try:
+            return _ok(results=hf.search(query))
+        except Exception as e:
+            return _err(e)
+
+    def hf_files(self, repo):
+        try:
+            return _ok(**hf.list_files(repo))
+        except Exception as e:
+            return _err(e)
+
+    def hf_download(self, repo, files, projector=None, assistant_files=None, is_assistant=False):
+        """files: the model's file(s) (split parts); projector / assistant_files optional extras."""
+        try:
+            models = config.load_models()
+            if not models.get("models_dir"):
+                raise RuntimeError("Set models_dir in models.json first")
+            dest = Path(models["models_dir"]) / repo.split("/")[-1]
+            all_files = list(files) + ([projector] if projector else []) + list(assistant_files or [])
+            job = self._downloads.start(repo, all_files, dest, extra={
+                "model_file": files[0].rsplit("/", 1)[-1],
+                "projector": projector.rsplit("/", 1)[-1] if projector else None,
+                "assistant_file": assistant_files[0].rsplit("/", 1)[-1] if assistant_files else None,
+                "is_assistant": bool(is_assistant)})
+            return _ok(id=job)
+        except Exception as e:
+            return _err(e)
+
+    def hf_cancel(self, job_id):
+        self._downloads.cancel(job_id)
+        return _ok()
+
+    def hf_dismiss(self, job_id):
+        self._downloads.dismiss(job_id)
+        return _ok()
+
+    def _register_download(self, job):
+        """Add a finished download to models.json (unless that file is already listed)."""
+        dest = Path(job["dest"])
+        x = job["extra"]
+        existing = {m.get("path"): m["id"] for m in config.load_models()["models"]}
+
+        def add(path: Path, role: str, extra: dict) -> str:
+            if str(path) in existing:
+                return existing[str(path)]
+            info = self.gguf_info(str(path))
+            name = info.get("name") or path.stem
+            quant = (info.get("meta") or {}).get("quant")
+            if quant and role == "model":
+                name = f"{name} ({quant})"
+            entry = {"name": name, "path": str(path), "role": role,
+                     "description": f"Downloaded from {job['repo']}", **extra}
+            if role == "assistant":
+                entry["spec_type"] = "draft-mtp" if "mtp" in path.name.lower() else "draft-simple"
+            new_id = config.save_model(entry)
+            existing[str(path)] = new_id
+            return new_id
+
+        if x.get("is_assistant"):
+            return {"id": add(dest / x["model_file"], "assistant", {})}
+        assistant_id = add(dest / x["assistant_file"], "assistant", {}) if x.get("assistant_file") else None
+        extra = {}
+        if assistant_id:
+            extra["assistant"] = assistant_id
+        if x.get("projector"):
+            extra["mmproj"] = str(dest / x["projector"])
+        return {"id": add(dest / x["model_file"], "model", extra)}
+
+    def find_mmproj(self, model_path):
+        return config.find_mmproj(model_path)
+
     def save_model(self, entry, original_id=None):
         try:
             return _ok(id=config.save_model(entry, original_id))
@@ -204,7 +320,8 @@ class Api:
                 "model": model["name"], "model_id": model["id"],
                 "assistant": assistant["name"] if assistant and s["use_assistant"] else None,
                 "config": config_name, "port": int(s["port"]), "host": s["host"],
-                "alias": s["alias"], "command": server.format_command(cmd)})
+                "alias": s["alias"], "command": server.format_command(cmd),
+                "vision": bool(model.get("mmproj_path") and s["use_vision"])})
             return _ok(status=self._manager.status())
         except Exception as e:
             return _err(e)
@@ -218,7 +335,8 @@ class Api:
 
     def poll(self, offset=0):
         text, new_offset = self._manager.log_since(int(offset or 0))
-        return {"status": self._manager.status(), "log": text, "offset": new_offset}
+        return {"status": self._manager.status(), "log": text, "offset": new_offset,
+                "downloads": self._downloads.status()}
 
     def pop_out_log(self):
         try:
