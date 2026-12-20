@@ -19,7 +19,9 @@ Pick a model from a gallery, choose or tweak a configuration, press **Start**, a
 - **Vision models**: link an `mmproj` projector to a model (found automatically next to it)
 - **Model details read from the GGUF file**: architecture, parameters, quantization, maximum context
 - **Auto-fit**: let llama-server size GPU layers and context to your memory (`-fit`)
-- **OpenCode** launcher connected to the running server
+- **One-click setup**: download a prebuilt llama.cpp for your hardware (CUDA, Vulkan, ROCm, Metal or CPU,
+  picked for you) and install or update OpenCode, from the 🧰 Tools window or the first-run screen
+- **OpenCode** launcher connected to the running server, and a button that adds the server to OpenCode's config
 - Live server log in the app, or popped out to a terminal
 - Light/dark mode and accent color follow your system, live (Linux, Windows, macOS)
 - Everything is plain JSON you can edit by hand, or with the **＋** buttons in the app
@@ -42,7 +44,9 @@ cd llama-launcher
 The first run creates a `.venv` and installs [pywebview](https://pywebview.flowrl.com).
 On Linux, `./install-desktop-entry.sh` adds Llama Launcher to your applications menu.
 
-On first launch you're asked where llama.cpp and your models folder are.
+On first launch you're asked where llama.cpp and your models folder are, or Llama Launcher downloads a
+ready-made llama.cpp build for you (into `engines/` inside the project folder). Then download models from
+Hugging Face in the app, and press Start. Nothing else to install.
 
 ## Config files
 

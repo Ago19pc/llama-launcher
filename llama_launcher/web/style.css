@@ -572,3 +572,19 @@ input[type="checkbox"] { accent-color: var(--accent); }
 /* badges: wrap as whole pills, never mid-word */
 .cover .badges { flex-wrap: wrap; right: 10px; }
 .badge { white-space: nowrap; }
+
+/* ------------------------------------------------------------------ tools */
+.tool { border: 1px solid var(--border); border-radius: 14px; padding: 14px; background: var(--bg); display: flex; flex-direction: column; gap: 8px; }
+.tool-head { display: flex; gap: 12px; align-items: center; }
+.tool-icon { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 19px; background: var(--accent-soft); flex: none; }
+.tool .dialog-actions { margin-top: 2px; }
+.builds { max-height: 240px; margin-top: 4px; }
+.build { grid-template-columns: 22px 1fr auto; cursor: pointer; }
+.build.disabled { opacity: .5; cursor: not-allowed; }
+.build.selected { border-color: var(--accent); background: var(--accent-soft); }
+.build input { accent-color: var(--accent); margin: 0; }
+.setup-or { display: flex; align-items: center; gap: 10px; color: var(--fg-muted); font-size: 12px; margin: 4px 0; }
+.setup-or::before, .setup-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.setup-download { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 14px; background: var(--accent-soft); }
+.setup-download p { margin: 0 0 4px; }
+.setup-download select { flex: 1; }

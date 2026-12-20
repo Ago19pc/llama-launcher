@@ -36,8 +36,9 @@ def _token() -> str | None:
 
 def _request(url: str, headers: dict | None = None) -> urllib.request.Request:
     h = {"User-Agent": f"llama-launcher/{__version__}"}
-    tok = _token()
-    if tok:
+    host = urllib.parse.urlparse(url).hostname or ""
+    tok = _token() if host == "huggingface.co" or host.endswith(".huggingface.co") else None
+    if tok:  # the Hugging Face token is only ever sent to Hugging Face
         h["Authorization"] = f"Bearer {tok}"
     h.update(headers or {})
     return urllib.request.Request(url, headers=h)
@@ -113,22 +114,27 @@ class DownloadManager:
         self.on_complete = on_complete  # callback(job) after all files are in place
 
     def start(self, repo: str, files: list[str], dest: Path, extra: dict | None = None) -> str:
-        """Download files of repo into dest (folders inside the repo are flattened)."""
+        """Download files of a Hugging Face repo into dest (folders inside the repo are flattened)."""
         sizes = list_files(repo)
         known = {p["path"]: p["size"] for p in sizes["projectors"]}
         for g in sizes["models"]:
             for f in g["files"]:
                 known[f] = g["size"] / len(g["files"])  # parts are roughly equal; refined while downloading
-        total = int(sum(known.get(f, 0) for f in files))
+        items = [{"url": f"{HF}/{repo}/resolve/main/{urllib.parse.quote(f)}",
+                  "name": f.rsplit("/", 1)[-1], "size": known.get(f, 0)} for f in files]
+        return self.start_urls(items, dest, dict(extra or {}, kind=(extra or {}).get("kind", "hf")), label=repo)
+
+    def start_urls(self, items: list[dict], dest: Path, extra: dict | None = None, label: str = "") -> str:
+        """Download [{url, name, size}] into dest. extra is handed to on_complete."""
+        total = int(sum(i.get("size") or 0 for i in items))
         dest.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(dest).free
-        already = sum((dest / f.rsplit("/", 1)[-1]).stat().st_size
-                      for f in files if (dest / f.rsplit("/", 1)[-1]).exists())
+        already = sum((dest / i["name"]).stat().st_size for i in items if (dest / i["name"]).exists())
         if total - already > free - 512 * 2**20:
             raise RuntimeError(f"Not enough disk space: needs {(total - already) / 2**30:.1f} GB, "
                                f"{free / 2**30:.1f} GB free")
         job_id = uuid.uuid4().hex[:8]
-        job = {"id": job_id, "repo": repo, "files": files, "dest": str(dest), "total": total,
+        job = {"id": job_id, "repo": label, "items": items, "dest": str(dest), "total": total,
                "done": 0, "speed": 0.0, "state": "downloading", "error": None, "current": None,
                "cancel": False, "started": time.time(), "extra": extra or {}}
         with self.lock:
@@ -144,7 +150,7 @@ class DownloadManager:
     def dismiss(self, job_id: str) -> None:
         with self.lock:
             job = self.jobs.get(job_id)
-            if job and job["state"] != "downloading":
+            if job and job["state"] in ("done", "error", "cancelled"):
                 del self.jobs[job_id]
 
     def status(self) -> list[dict]:
@@ -159,8 +165,8 @@ class DownloadManager:
         dest = Path(job["dest"])
         done_before = 0
         try:
-            for f in job["files"]:
-                name = f.rsplit("/", 1)[-1]
+            for item in job["items"]:
+                name = item["name"]
                 job["current"] = name
                 final = dest / name
                 if final.exists():
@@ -168,16 +174,18 @@ class DownloadManager:
                     job["done"] = done_before
                     continue
                 part = final.with_name(final.name + ".part")
-                url = f"{HF}/{job['repo']}/resolve/main/{urllib.parse.quote(f)}"
-                done_before += self._fetch(job, url, part, done_before)
+                done_before += self._fetch(job, item["url"], part, done_before)
                 os.replace(part, final)
-            job["state"] = "done"
             job["current"] = None
             if self.on_complete:
+                job["state"] = "installing"
                 try:
                     job["result"] = self.on_complete(job)
-                except Exception as e:  # download is fine; registering it failed
-                    job["error"] = f"Downloaded, but couldn't add it to models.json: {e}"
+                except Exception as e:
+                    job["state"] = "error"
+                    job["error"] = str(e)
+                    return
+            job["state"] = "done"
         except _Cancelled:
             job["state"] = "cancelled"
         except Exception as e:

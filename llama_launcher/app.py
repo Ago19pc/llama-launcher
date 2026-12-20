@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import webview
 
-from . import chat, config, hf, metrics, server, terminal, theme
+from . import chat, config, hf, installer, metrics, server, terminal, theme
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -49,7 +50,7 @@ class Api:
         self._theme = theme.detect()
         self._monitor = metrics.Monitor(self._server_info)
         self._manager.on_line = self._monitor.tokens.feed
-        self._downloads = hf.DownloadManager(on_complete=self._register_download)
+        self._downloads = hf.DownloadManager(on_complete=self._download_finished)
         self._chat = chat.ChatManager()
 
     def _server_info(self):
@@ -218,6 +219,112 @@ class Api:
     def hf_dismiss(self, job_id):
         self._downloads.dismiss(job_id)
         return _ok()
+
+    def _download_finished(self, job):
+        kind = job["extra"].get("kind", "hf")
+        if kind == "llama":
+            return self._finish_llama(job)
+        if kind == "opencode":
+            return self._finish_opencode(job)
+        return self._register_download(job)
+
+    # ------------------------------------------------------ tools: llama.cpp
+    ENGINES = config.PROJECT_DIR / "engines"
+
+    def tools_state(self):
+        models = config.load_models() if not config.setup_needed() else {}
+        server_path = models.get("server_path") or ""
+        found = bool(models.get("server_found"))
+        st = config.load_state()
+        engine = st.get("engine") or {}
+        ours = bool(server_path) and str(Path(server_path).resolve()).startswith(str(self.ENGINES.resolve()))
+        oc = terminal.find_opencode()
+        return {
+            "llama": {"path": server_path, "found": found,
+                      "version": installer.server_version(server_path) if found else None,
+                      "managed": ours, "engine": engine if ours else None},
+            "opencode": {"path": oc, "version": installer.opencode_version(oc) if oc else None,
+                         "config": str(installer.opencode_config_path()),
+                         "config_exists": installer.opencode_config_path().exists()},
+        }
+
+    def llama_options(self):
+        try:
+            return _ok(**installer.llama_options())
+        except Exception as e:
+            return _err(e)
+
+    def install_llama(self, option_id):
+        try:
+            opts = installer.llama_options()
+            opt = next((o for o in opts["options"] if o["id"] == option_id), None)
+            if not opt:
+                raise RuntimeError("That build isn't available for this computer")
+            name = f"llama.cpp-{opts['tag']}-{opt['id']}"
+            job = self._downloads.start_urls(
+                opt["urls"], self.ENGINES / "_downloads",
+                extra={"kind": "llama", "files": [u["name"] for u in opt["urls"]], "engine_name": name,
+                       "tag": opts["tag"], "backend": opt["id"], "label": f"llama.cpp {opts['tag']} · {opt['label']}"},
+                label=f"llama.cpp {opts['tag']}")
+            return _ok(id=job)
+        except Exception as e:
+            return _err(e)
+
+    def _finish_llama(self, job):
+        x = job["extra"]
+        final = installer.install_llama(Path(job["dest"]), x["files"], self.ENGINES, x["engine_name"])
+        binary = "llama-server" + installer.EXE
+        if not installer.server_version(str(final / binary)):
+            raise RuntimeError("llama-server was installed but doesn't start; try the Vulkan or CPU build")
+        if config.setup_needed():
+            guess = config.guess_paths()
+            config.create_config(str(final), binary, guess["models_dir"])
+        else:
+            data = config.read_json(config.models_file(), {})
+            data["llama_cpp_dir"] = str(final)
+            data["server_binary"] = binary
+            config.write_json(config.models_file(), data)
+        st = config.load_state()
+        st["engine"] = {"tag": x["tag"], "backend": x["backend"], "path": str(final)}
+        config.save_state(st)
+        # remove older engines we installed, unless a server is running from one
+        running = self._manager.running()
+        for d in self.ENGINES.iterdir():
+            if d.is_dir() and d.name.startswith("llama.cpp-") and d != final and not running:
+                shutil.rmtree(d, ignore_errors=True)
+        return {"path": str(final)}
+
+    # ------------------------------------------------------- tools: OpenCode
+    def install_opencode(self):
+        try:
+            rel = installer.opencode_release()
+            job = self._downloads.start_urls(
+                [{"url": rel["url"], "name": rel["name"], "size": rel["size"]}], self.ENGINES / "_downloads",
+                extra={"kind": "opencode", "archive": rel["name"], "label": f"OpenCode {rel['tag']}"},
+                label=f"OpenCode {rel['tag']}")
+            return _ok(id=job)
+        except Exception as e:
+            return _err(e)
+
+    def _finish_opencode(self, job):
+        path = installer.install_opencode(Path(job["dest"]), job["extra"]["archive"])
+        return {"path": str(path)}
+
+    def connect_opencode(self, port, alias):
+        try:
+            return _ok(message=installer.connect_opencode(int(port), str(alias or "local")))
+        except Exception as e:
+            return _err(e)
+
+    def setup_with_download(self, models_dir, option_id):
+        """First run without llama.cpp: write the config, then install the chosen build."""
+        try:
+            guess = config.guess_paths()
+            config.create_config(str(self.ENGINES / "pending"), "llama-server" + installer.EXE,
+                                 models_dir.strip() or guess["models_dir"])
+            return self.install_llama(option_id)
+        except Exception as e:
+            return _err(e)
 
     def _register_download(self, job):
         """Add a finished download to models.json (unless that file is already listed)."""

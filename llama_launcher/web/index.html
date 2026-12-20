@@ -26,6 +26,7 @@
     </nav>
     <div class="mini-stats" id="mini-stats" title="Open the monitor"></div>
     <div class="topbar-actions">
+      <button class="icon-btn" id="btn-tools" title="Tools: install or update llama.cpp and OpenCode">🧰</button>
       <button class="icon-btn" id="btn-reload" title="Reload models and configurations">⟳</button>
       <button class="icon-btn" id="btn-models-folder" title="Open models folder">📁</button>
       <button class="icon-btn" id="btn-config-folder" title="Open config folder">⚙</button>
@@ -298,6 +299,15 @@
     </label>
     <p id="setup-error" class="error" hidden></p>
     <button class="btn primary big" id="btn-setup-done">Let's go</button>
+    <div class="setup-or"><span>or</span></div>
+    <div class="setup-download">
+      <b>Don't have llama.cpp yet?</b>
+      <p class="muted small">Llama Launcher can download a ready-made build for your computer.</p>
+      <div class="input-btn">
+        <select id="setup-build"><option>Checking your hardware…</option></select>
+        <button class="btn primary" id="btn-setup-download" disabled>⬇ Download for me</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -398,6 +408,34 @@
     </div>
     <p class="muted small hf-note">Files go to your models folder and are added to the gallery when finished.
       Gated models need a token in <code>HF_TOKEN</code>.</p>
+  </form>
+</dialog>
+
+<dialog id="dlg-tools" class="dialog wide">
+  <form method="dialog" autocomplete="off" onsubmit="return false">
+    <div class="hf-head"><h3>🧰 Tools</h3><div class="spacer"></div>
+      <button type="button" class="icon-btn" data-close title="Close">✕</button></div>
+
+    <section class="tool">
+      <div class="tool-head"><span class="tool-icon">🦙</span><div><b>llama.cpp</b>
+        <div class="muted small" id="tool-llama-status">Checking…</div></div></div>
+      <div id="tool-llama-builds" class="hf-list builds"></div>
+      <div class="dialog-actions">
+        <span class="muted small" id="tool-llama-note"></span><div class="spacer"></div>
+        <button type="button" class="btn primary" id="btn-install-llama" disabled>Install</button>
+      </div>
+    </section>
+
+    <section class="tool">
+      <div class="tool-head"><span class="tool-icon">⌘</span><div><b>OpenCode</b>
+        <div class="muted small" id="tool-oc-status">Checking…</div></div></div>
+      <p class="muted small" id="tool-oc-note"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="btn-connect-oc" title="Add Llama Launcher's server to OpenCode's config">Connect OpenCode to Llama Launcher</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn primary" id="btn-install-oc">Install OpenCode</button>
+      </div>
+    </section>
   </form>
 </dialog>
 

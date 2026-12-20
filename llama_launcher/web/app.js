@@ -155,6 +155,7 @@ function showSetup() {
   $("#setup-llama").value = S.guess.llama_cpp_dir;
   $("#setup-binary").value = S.guess.server_binary;
   $("#setup-models").value = S.guess.models_dir;
+  loadSetupBuilds();
 }
 
 $("#btn-setup-done").addEventListener("click", async () => {
@@ -882,17 +883,18 @@ function renderDownloads(list) {
   for (const d of list) {
     const pct = d.total ? Math.min(100, 100 * d.done / d.total) : 0;
     const eta = d.speed > 0 ? fmtDuration((d.total - d.done) / d.speed) : "";
-    const name = (d.extra && d.extra.model_file) || d.repo;
+    const name = (d.extra && (d.extra.label || d.extra.model_file)) || d.repo;
     const el = document.createElement("div");
     el.className = "dl" + (d.state === "error" ? " error" : "");
     const status = {
       downloading: `${fmtBytes(d.done)} of ${fmtBytes(d.total)} · ${pct.toFixed(0)}%${d.speed ? ` · ${fmtRate(d.speed)}` : ""}${eta ? ` · ${eta} left` : ""}`,
-      done: d.error ? `⚠ ${d.error}` : "✓ Done, added to your models",
+      installing: "Unpacking and setting up…",
+      done: d.error ? `⚠ ${d.error}` : ({ llama: "✓ Installed, Llama Launcher now uses it", opencode: "✓ OpenCode installed" }[d.extra.kind] || "✓ Done, added to your models"),
       cancelled: `Cancelled at ${pct.toFixed(0)}% (download again to resume)`,
       error: `⚠ ${d.error || "failed"}`,
     }[d.state] || d.state;
     el.innerHTML = `<span><div class="t">⬇ ${esc(name)}</div><div class="s">${esc(status)}</div></span>
-      <button class="btn small ghost">${d.state === "downloading" ? "Cancel" : "Dismiss"}</button>
+      <button class="btn small ghost" ${d.state === "installing" ? "disabled" : ""}>${["downloading", "installing"].includes(d.state) ? "Cancel" : "Dismiss"}</button>
       <div class="bar"><span style="width:${d.state === "done" ? 100 : pct}%"></span></div>`;
     el.querySelector("button").addEventListener("click", async () => {
       if (d.state === "downloading") await api().hf_cancel(d.id);
@@ -902,7 +904,7 @@ function renderDownloads(list) {
     box.appendChild(el);
     if (d.state === "done" && !seenDone.has(d.id)) {
       seenDone.add(d.id);
-      refresh().then(() => { if (d.result && d.result.id && !d.extra.is_assistant) selectModel(d.result.id); });
+      refresh().then(() => { if (d.result && d.result.id && !d.extra.is_assistant && (d.extra.kind || "hf") === "hf") selectModel(d.result.id); });
       toast(`${name} is ready`);
     }
   }
@@ -1118,6 +1120,117 @@ $("#chat-clear").addEventListener("click", async () => {
   $("#chat-messages").appendChild(empty);
 });
 $("#chat-system-btn").addEventListener("click", () => { $("#chat-system").hidden = !$("#chat-system").hidden; });
+
+/* ================================================================= tools */
+let llamaOpts = null;
+let selectedBuild = null;
+
+$("#btn-tools").addEventListener("click", openTools);
+
+async function openTools() {
+  $("#dlg-tools").showModal();
+  $("#tool-llama-status").textContent = "Checking…";
+  $("#tool-oc-status").textContent = "Checking…";
+  $("#tool-llama-builds").innerHTML = `<div class="hf-loading">Looking for the latest llama.cpp release…</div>`;
+  const [t, o] = await Promise.all([api().tools_state(), api().llama_options()]);
+  renderToolsState(t);
+  llamaOpts = o.ok ? o : null;
+  renderBuilds(o, t);
+}
+
+function renderToolsState(t) {
+  const L = t.llama;
+  $("#tool-llama-status").textContent = !L.found ? "Not installed yet"
+    : `${L.managed && L.engine ? `Installed by Llama Launcher: ${L.engine.tag} · ${L.engine.backend}` : "Using your own build"} · version ${L.version || "?"}`;
+  $("#tool-llama-status").title = L.path || "";
+  const O = t.opencode;
+  $("#tool-oc-status").textContent = O.path ? `${O.version || "installed"} · ${O.path}` : "Not installed";
+  $("#btn-install-oc").textContent = O.path ? "Update OpenCode" : "Install OpenCode";
+  $("#tool-oc-note").textContent = O.path
+    ? "“Connect” adds this app's server to OpenCode's config (a backup is kept), so OpenCode uses your local model."
+    : "OpenCode is a coding agent for the terminal. Install it, then use the OpenCode button once a model is running.";
+}
+
+function renderBuilds(o, t) {
+  const box = $("#tool-llama-builds");
+  if (!o.ok) { box.innerHTML = `<div class="hf-loading">⚠ ${esc(o.error)}</div>`; return; }
+  box.innerHTML = "";
+  const current = t.llama.managed && t.llama.engine ? t.llama.engine : null;
+  selectedBuild = (o.options.find(x => current && x.id === current.backend && x.usable) || o.options.find(x => x.recommended) || {}).id;
+  for (const b of o.options) {
+    const row = document.createElement("label");
+    row.className = "hf-item build" + (b.usable ? "" : " disabled") + (b.id === selectedBuild ? " selected" : "");
+    row.innerHTML = `<input type="radio" name="build" value="${esc(b.id)}" ${b.id === selectedBuild ? "checked" : ""} ${b.usable ? "" : "disabled"}>
+      <span><div class="t">${esc(b.label)}${b.recommended ? ' <span class="chip fit-ok">recommended</span>' : ""}</div>
+        <div class="s">${esc(b.note)}</div></span>
+      <span class="s">${fmtSize(b.size)}</span>`;
+    row.querySelector("input").addEventListener("change", () => {
+      selectedBuild = b.id;
+      $$(".build").forEach(r => r.classList.toggle("selected", r.querySelector("input").checked));
+      updateInstallButton(o, t);
+    });
+    box.appendChild(row);
+  }
+  updateInstallButton(o, t);
+}
+
+function updateInstallButton(o, t) {
+  const btn = $("#btn-install-llama");
+  const cur = t.llama.managed && t.llama.engine;
+  const same = cur && cur.tag === o.tag && cur.backend === selectedBuild;
+  btn.disabled = !selectedBuild || same;
+  btn.textContent = same ? "Up to date" : cur ? `Install ${o.tag}` : `Install ${o.tag}`;
+  $("#tool-llama-note").textContent = `Latest release: ${o.tag}` + (t.llama.found && !t.llama.managed
+    ? " · installing switches the app from your own build to this one" : "");
+}
+
+$("#btn-install-llama").addEventListener("click", async () => {
+  const r = await api().install_llama(selectedBuild);
+  if (!r.ok) return toast(r.error, true);
+  $("#dlg-tools").close();
+  showView("models");
+  toast("Downloading llama.cpp…");
+});
+
+$("#btn-install-oc").addEventListener("click", async () => {
+  const r = await api().install_opencode();
+  if (!r.ok) return toast(r.error, true);
+  $("#dlg-tools").close();
+  showView("models");
+  toast("Downloading OpenCode…");
+});
+
+$("#btn-connect-oc").addEventListener("click", async () => {
+  const s = readSettings();
+  const port = (lastState && lastState.port) || s.port || 8080;
+  const alias = (lastState && lastState.alias) || s.alias || "local";
+  if (!confirm(`Add a “llama-launcher” provider (localhost:${port}, model “${alias}”) to OpenCode's config?\nA backup of the current file is kept.`)) return;
+  const r = await api().connect_opencode(port, alias);
+  if (!r.ok) return toast(r.error, true);
+  toast(r.message);
+});
+
+/* first-run: download llama.cpp instead of pointing at a build */
+async function loadSetupBuilds() {
+  const sel = $("#setup-build");
+  const o = await api().llama_options();
+  if (!o.ok) { sel.innerHTML = `<option>⚠ ${esc(o.error)}</option>`; return; }
+  sel.innerHTML = o.options.map(b => `<option value="${esc(b.id)}" ${b.usable ? "" : "disabled"} ${b.recommended ? "selected" : ""}>
+    ${esc(b.label)} · ${fmtSize(b.size)}${b.recommended ? " (recommended)" : ""}</option>`).join("");
+  $("#btn-setup-download").disabled = false;
+}
+
+$("#btn-setup-download").addEventListener("click", async () => {
+  const r = await api().setup_with_download($("#setup-models").value, $("#setup-build").value);
+  if (!r.ok) { $("#setup-error").textContent = r.error; $("#setup-error").hidden = false; return; }
+  S = await api().get_state();
+  showApp();
+  poll();
+  setInterval(poll, 1000);
+  pollMetrics();
+  setInterval(pollMetrics, 1000);
+  toast("Downloading llama.cpp… you can add models meanwhile");
+});
 
 /* =============================================================== monitor */
 const HISTORY = 120;  // seconds kept in the charts
