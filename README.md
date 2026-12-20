@@ -4,11 +4,17 @@ A friendly desktop launcher for [llama.cpp](https://github.com/ggml-org/llama.cp
 Pick a model from a gallery, choose or tweak a configuration, press **Start**, and optionally open
 [OpenCode](https://opencode.ai) connected to it. No terminal needed.
 
-- Model gallery with cover images, file size and a "fits in VRAM" hint
+- **Native desktop app**, not a browser tab: model gallery with cover images, file size and a "fits in VRAM" hint
 - Saved **configurations** (model + assistant + settings), one click to load
-- Speculative decoding with an assistant/draft model (MTP, EAGLE3, simple draft)
+- **First-class assistant models** for speculative decoding (MTP, EAGLE3, simple draft): link a draft model
+  to its main model once and it's paired automatically; the monitor shows the **draft acceptance rate**
+- **Token speed with no extra setup**: live tokens/s while the model writes, plus prompt and generation speed
+  of every reply, read from llama-server's own log and `/slots` endpoint (no `--metrics` flag needed)
+- **Monitor**: CPU, per-core load, RAM, GPU utilization, VRAM, temperature and power, disk and network,
+  context usage, and the llama-server process itself, with live charts
+- **OpenCode** launcher connected to the running server
 - Live server log in the app, or popped out to a terminal
-- Light/dark mode and accent color follow your system (Linux, Windows, macOS)
+- Light/dark mode and accent color follow your system, live (Linux, Windows, macOS)
 - Everything is plain JSON you can edit by hand, or with the **＋** buttons in the app
 
 ## Requirements
