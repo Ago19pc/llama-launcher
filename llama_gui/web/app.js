@@ -1,0 +1,945 @@
+/* Llama GUI front end. Talks to Python through window.pywebview.api. */
+"use strict";
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const api = () => window.pywebview.api;
+
+let S = null;                 // state from get_state()
+let selectedModelId = null;
+let activeConfig = null;      // name of the loaded configuration
+let configDirty = false;
+let editingConfig = null;     // configuration open in the dialog
+let editingModel = null;      // model open in the dialog
+let logOffset = 0;
+let lastState = null;
+const imageCache = new Map();
+
+const NUMBER_FIELDS = ["ctx", "parallel", "temp", "top_p", "top_k", "min_p", "port", "draft_n_max", "draft_p_min"];
+const BOOL_FIELDS = ["no_kv_offload", "jinja", "use_assistant"];
+const TEXT_FIELDS = ["ngl", "ngld", "cache_type_k", "cache_type_v", "flash_attn", "host", "alias", "extra_args"];
+const SETTING_FIELDS = [...NUMBER_FIELDS, ...BOOL_FIELDS, ...TEXT_FIELDS];
+
+/* ================================================================= theme */
+window.applyTheme = function (t) {
+  const root = document.documentElement;
+  if (t && t.dark === true) root.dataset.theme = "dark";
+  else if (t && t.dark === false) root.dataset.theme = "light";
+  else delete root.dataset.theme;
+  const accent = (t && t.accent) || "#3584e4";
+  root.style.setProperty("--accent", accent);
+  root.style.setProperty("--accent-fg", luminance(accent) > 0.55 ? "#1d1d22" : "#ffffff");
+};
+
+function luminance(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => {
+    v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/* =============================================================== helpers */
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function toast(msg, isError = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.toggle("error", isError);
+  t.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (t.hidden = true), isError ? 6000 : 2600);
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return "";
+  const gb = bytes / 1024 ** 3;
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+}
+
+function hashHue(str) {
+  let h = 0;
+  for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h % 360;
+}
+
+function initials(name) {
+  const words = String(name).replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  return (words[0][0] + (words[1] ? words[1][0] : "")).toUpperCase();
+}
+
+function placeholderBg(name) {
+  const h = hashHue(name);
+  return `radial-gradient(circle at 20% 15%, hsl(${(h + 40) % 360} 85% 72% / .9), transparent 55%),
+          linear-gradient(135deg, hsl(${h} 70% 58%), hsl(${(h + 50) % 360} 65% 45%))`;
+}
+
+async function paintCover(el, model, withInitials = true) {
+  el.style.backgroundImage = placeholderBg(model.name);
+  el.innerHTML = withInitials ? `<span class="initials">${esc(initials(model.name))}</span>` + (el.dataset.badges || "") : "";
+  if (!model.image_path) return;
+  let url = imageCache.get(model.image_path);
+  if (url === undefined) {
+    url = await api().get_image(model.image_path);
+    imageCache.set(model.image_path, url);
+  }
+  if (url) {
+    el.style.backgroundImage = `url("${url}")`;
+    const ini = el.querySelector(".initials");
+    if (ini) ini.remove();
+  }
+}
+
+function models() { return (S && S.models.models) || []; }
+function mainModels() { return models().filter(m => m.role !== "assistant"); }
+function assistantModels() { return models().filter(m => m.role === "assistant"); }
+function modelById(id) { return models().find(m => m.id === id); }
+
+function fitInfo(size) {
+  if (!S.vram_mib || !size) return null;
+  const ratio = size / (S.vram_mib * 1024 * 1024);
+  if (ratio <= 0.8) return { cls: "fit-ok", text: "Fits in VRAM" };
+  if (ratio <= 1.0) return { cls: "fit-tight", text: "Tight fit" };
+  return { cls: "fit-over", text: "Partial offload" };
+}
+
+/* ================================================================== init */
+async function init() {
+  S = await api().get_state();
+  applyTheme(S.theme);
+  if (S.setup_needed) return showSetup();
+  showApp();
+  const last = S.last || {};
+  const cfg = S.configs.find(c => c.name === last.config);
+  if (cfg && modelById(cfg.model)) applyConfig(cfg, false);
+  else if (last.model && modelById(last.model)) selectModel(last.model, false);
+  else if (mainModels().length) selectModel(mainModels()[0].id, false);
+  else updatePanelHeader();
+  poll();
+  setInterval(poll, 1000);
+  pollMetrics();
+  setInterval(pollMetrics, 1000);
+}
+
+async function refresh() {
+  S = await api().get_state();
+  renderAll();
+  if (selectedModelId && !modelById(selectedModelId)) selectedModelId = null;
+  fillAssistantSelect();
+  updatePanelHeader();
+  updatePreview();
+}
+
+/* ================================================================= setup */
+function showSetup() {
+  $("#app").hidden = true;
+  $("#setup").hidden = false;
+  $("#setup-llama").value = S.guess.llama_cpp_dir;
+  $("#setup-binary").value = S.guess.server_binary;
+  $("#setup-models").value = S.guess.models_dir;
+}
+
+$("#btn-setup-done").addEventListener("click", async () => {
+  const r = await api().complete_setup($("#setup-llama").value, $("#setup-binary").value, $("#setup-models").value);
+  if (!r.ok) { $("#setup-error").textContent = r.error; $("#setup-error").hidden = false; return; }
+  $("#setup").hidden = true;
+  S = await api().get_state();
+  showApp();
+  poll();
+  setInterval(poll, 1000);
+  pollMetrics();
+  setInterval(pollMetrics, 1000);
+});
+
+$$("[data-browse]").forEach(b => b.addEventListener("click", async () => {
+  const input = document.getElementById(b.dataset.browse);
+  const p = await api().browse(b.dataset.kind, input.value);
+  if (p) input.value = p;
+}));
+
+/* =================================================================== app */
+function showApp() {
+  $("#setup").hidden = true;
+  $("#app").hidden = false;
+  renderAll();
+  fillAssistantSelect();
+}
+
+function renderAll() {
+  renderBanner();
+  renderConfigs();
+  renderModels();
+  $("#btn-opencode").hidden = !S.opencode;
+  $("#vram-hint").textContent = S.vram_mib ? `GPU memory: ${(S.vram_mib / 1024).toFixed(1)} GB` : "";
+}
+
+function renderBanner() {
+  const problems = [];
+  if (S.models.error) problems.push(`⚠ ${S.models.error}  (${S.models.path})`);
+  else if (!S.models.server_found) problems.push(`⚠ llama-server not found at ${S.models.server_path}. Check "llama_cpp_dir" and "server_binary" in models.json.`);
+  if (S.configs_error) problems.push(`⚠ ${S.configs_error}`);
+  $("#banner").textContent = problems.join("\n");
+  $("#banner").hidden = !problems.length;
+}
+
+/* -------------------------------------------------------- configurations */
+function renderConfigs() {
+  const box = $("#configs");
+  box.innerHTML = "";
+  for (const c of S.configs) {
+    const m = modelById(c.model);
+    const a = c.assistant && modelById(c.assistant);
+    const sub = c.description || (m ? m.name + (a ? " + assistant" : "") : `missing model "${c.model}"`);
+    const el = document.createElement("div");
+    el.className = "config-chip" + (c.name === activeConfig ? " active" : "");
+    el.style.setProperty("--c", `hsl(${hashHue(c.name)} 70% 55%)`);
+    el.innerHTML = `<span class="c-name">${esc(c.name)}</span><span class="c-sub">${esc(sub)}</span>
+                    <button class="c-edit" title="Edit">✎</button>`;
+    el.addEventListener("click", () => applyConfig(c));
+    el.querySelector(".c-edit").addEventListener("click", e => {
+      e.stopPropagation();
+      applyConfig(c);
+      openConfigDialog(true);
+    });
+    box.appendChild(el);
+  }
+  const add = document.createElement("button");
+  add.className = "config-chip add";
+  add.textContent = "＋ New configuration";
+  add.addEventListener("click", () => openConfigDialog(false, true));
+  box.appendChild(add);
+}
+
+function applyConfig(c, remember = true) {
+  const m = modelById(c.model);
+  if (!m) return toast(`Model "${c.model}" of this configuration is not in models.json`, true);
+  selectedModelId = m.id;
+  activeConfig = c.name;
+  configDirty = false;
+  fillForm({ ...S.defaults, ...(m.defaults || {}), ...(c.settings || {}) });
+  fillAssistantSelect(c.assistant || m.assistant);
+  setField("use_assistant", !!c.assistant);
+  afterSelectionChange(remember);
+}
+
+/* ---------------------------------------------------------------- models */
+function renderModels() {
+  const grid = $("#models");
+  grid.innerHTML = "";
+  for (const m of mainModels()) {
+    const fit = fitInfo(m.size);
+    const el = document.createElement("div");
+    el.className = "model-card" + (m.id === selectedModelId ? " selected" : "") + (m.problems.length ? " broken" : "");
+    el.dataset.id = m.id;
+    el.style.setProperty("--c", `hsl(${hashHue(m.name)} 70% 55%)`);
+    const badges = `<div class="badges">${m.size ? `<span class="badge">${fmtSize(m.size)}</span>` : ""}
+      ${fit ? `<span class="badge ${fit.cls}">${fit.text}</span>` : ""}
+      ${m.assistant ? `<span class="badge">＋ assistant</span>` : ""}</div>`;
+    el.innerHTML = `<div class="cover"></div>
+      <button class="m-edit" title="Edit model">✎</button>
+      <div class="body">
+        <div class="m-name">${esc(m.name)}</div>
+        ${m.description ? `<div class="m-desc">${esc(m.description)}</div>` : ""}
+        <div class="m-meta">${esc(m.file || "")}</div>
+        ${m.problems.map(p => `<div class="m-problem">⚠ ${esc(p)}</div>`).join("")}
+      </div>`;
+    const cover = el.querySelector(".cover");
+    cover.dataset.badges = badges;
+    paintCover(cover, m);
+    el.addEventListener("click", () => selectModel(m.id));
+    el.querySelector(".m-edit").addEventListener("click", e => { e.stopPropagation(); openModelDialog(m); });
+    grid.appendChild(el);
+  }
+  const add = document.createElement("button");
+  add.className = "model-card add";
+  add.innerHTML = `<span class="plus">＋</span><span>Add model</span>`;
+  add.addEventListener("click", () => openModelDialog(null));
+  grid.appendChild(add);
+
+  // assistant models, as small tags under the grid
+  const assistants = assistantModels();
+  let strip = $("#assistant-strip");
+  if (strip) strip.remove();
+  if (assistants.length) {
+    strip = document.createElement("div");
+    strip.id = "assistant-strip";
+    strip.className = "assistant-strip";
+    strip.innerHTML = `<h3>Assistant models</h3><div class="assistant-list"></div>`;
+    for (const a of assistants) {
+      const t = document.createElement("span");
+      t.className = "assistant-tag";
+      t.title = a.problems.join("\n") || a.path;
+      t.innerHTML = `⚡ ${esc(a.name)} <span class="muted">${fmtSize(a.size)}</span>${a.problems.length ? ' <span class="warn">⚠</span>' : ""} ✎`;
+      t.addEventListener("click", () => openModelDialog(a));
+      strip.querySelector(".assistant-list").appendChild(t);
+    }
+    grid.after(strip);
+  }
+}
+
+function selectModel(id, remember = true) {
+  const m = modelById(id);
+  if (!m) return;
+  selectedModelId = id;
+  activeConfig = null;
+  configDirty = false;
+  fillForm({ ...S.defaults, ...(m.defaults || {}) });
+  fillAssistantSelect(m.assistant);
+  setField("use_assistant", !!m.assistant);
+  afterSelectionChange(remember);
+}
+
+function afterSelectionChange(remember) {
+  $$(".model-card").forEach(c => c.classList.toggle("selected", c.dataset.id === selectedModelId));
+  renderConfigs();
+  updatePanelHeader();
+  updateAssistantGroup();
+  updatePreview();
+  if (remember) api().remember({ model: selectedModelId, config: activeConfig });
+}
+
+function updatePanelHeader() {
+  const m = modelById(selectedModelId);
+  $("#sel-name").textContent = m ? m.name : (mainModels().length ? "Pick a model" : "Add your first model");
+  $("#sel-config").textContent = activeConfig ? activeConfig + (configDirty ? " · modified" : "") : "Custom settings";
+  const cover = $("#sel-cover");
+  if (m) { cover.dataset.badges = ""; paintCover(cover, m); cover.querySelector(".initials")?.removeAttribute("class"); }
+  else { cover.style.backgroundImage = ""; cover.textContent = "🦙"; }
+}
+
+/* ------------------------------------------------------------------ form */
+const form = $("#settings");
+
+function setField(name, value) {
+  const el = form.elements[name];
+  if (!el) return;
+  if (el.type === "checkbox") el.checked = !!value;
+  else {
+    if (el.tagName === "SELECT" && value != null && ![...el.options].some(o => o.value === String(value))) {
+      const o = document.createElement("option");
+      o.value = o.textContent = String(value);
+      el.appendChild(o);
+    }
+    el.value = value ?? "";
+  }
+}
+
+function fillForm(settings) {
+  for (const k of SETTING_FIELDS) setField(k, settings[k]);
+}
+
+function readSettings() {
+  const s = {};
+  for (const k of NUMBER_FIELDS) { const v = form.elements[k].value; if (v !== "") s[k] = Number(v); }
+  for (const k of BOOL_FIELDS) s[k] = form.elements[k].checked;
+  for (const k of TEXT_FIELDS) s[k] = form.elements[k].value.trim();
+  return s;
+}
+
+function fillAssistantSelect(preferred) {
+  const sel = form.elements.assistant_id;
+  const current = preferred ?? sel.value;
+  sel.innerHTML = assistantModels().map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+  if (current && assistantModels().some(a => a.id === current)) sel.value = current;
+  updateAssistantGroup();
+}
+
+function updateAssistantGroup() {
+  const g = $("#assistant-group");
+  const has = assistantModels().length > 0;
+  const sw = form.elements.use_assistant;
+  sw.disabled = !has;
+  if (!has) sw.checked = false;
+  g.classList.toggle("unavailable", !has);
+  g.classList.toggle("off", !sw.checked);
+  g.querySelector("small").textContent = has
+    ? "Faster generation with a draft/MTP model"
+    : "Add a model with type “Assistant” to enable this";
+}
+
+function currentAssistantId() {
+  return form.elements.use_assistant.checked ? form.elements.assistant_id.value || null : null;
+}
+
+let previewTimer = null;
+function updatePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(async () => {
+    if (!selectedModelId) { $("#cmd-preview").textContent = "Pick a model to see the command."; return; }
+    const r = await api().preview_command(selectedModelId, currentAssistantId(), readSettings());
+    $("#cmd-preview").textContent = r.ok ? r.command : "⚠ " + r.error;
+  }, 120);
+}
+
+form.addEventListener("input", () => {
+  updateAssistantGroup();
+  if (activeConfig && !configDirty) { configDirty = true; updatePanelHeader(); }
+  updatePreview();
+});
+form.addEventListener("change", () => form.dispatchEvent(new Event("input")));
+
+/* ======================================================= config dialog */
+function openConfigDialog(editing, fresh = false) {
+  if (!selectedModelId) return toast("Pick a model first", true);
+  const dlg = $("#dlg-config");
+  const f = $("#form-config");
+  const cfg = editing ? S.configs.find(c => c.name === activeConfig) : (fresh ? null : S.configs.find(c => c.name === activeConfig));
+  editingConfig = cfg || null;
+  f.name.value = cfg ? cfg.name : "";
+  f.description.value = cfg ? (cfg.description || "") : "";
+  $("#dlg-config-title").textContent = cfg ? "Edit configuration" : "New configuration";
+  $("#btn-config-delete").hidden = !cfg;
+  const m = modelById(selectedModelId);
+  const a = modelById(currentAssistantId());
+  const s = readSettings();
+  $("#dlg-config-summary").textContent =
+    `Saves the current settings: ${m.name}${a ? " + " + a.name : ""}, ${Math.round(s.ctx / 1024)}K context, port ${s.port}.`;
+  $("#dlg-config-error").hidden = true;
+  dlg.showModal();
+  f.name.focus();
+}
+
+$("#btn-save-config").addEventListener("click", () => openConfigDialog(false));
+
+$("#form-config").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target;
+  const cfg = {
+    name: f.name.value.trim(),
+    description: f.description.value.trim(),
+    model: selectedModelId,
+    assistant: currentAssistantId(),
+    settings: diffFromModelDefaults(readSettings()),
+  };
+  const r = await api().save_config(cfg, editingConfig ? editingConfig.name : null);
+  if (!r.ok) { $("#dlg-config-error").textContent = r.error; $("#dlg-config-error").hidden = false; return; }
+  $("#dlg-config").close();
+  activeConfig = cfg.name;
+  configDirty = false;
+  await refresh();
+  api().remember({ model: selectedModelId, config: activeConfig });
+  toast(`Saved “${cfg.name}”`);
+});
+
+$("#btn-config-delete").addEventListener("click", async () => {
+  if (!editingConfig || !confirm(`Delete configuration “${editingConfig.name}”?`)) return;
+  const r = await api().delete_config(editingConfig.name);
+  if (!r.ok) return toast(r.error, true);
+  $("#dlg-config").close();
+  activeConfig = null;
+  await refresh();
+  toast("Configuration deleted");
+});
+
+/** Settings that differ from the generic defaults (keeps the JSON short and readable). */
+function diffFromModelDefaults(s) {
+  const out = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (k === "use_assistant") continue;
+    if (String(S.defaults[k]) !== String(v)) out[k] = v;
+  }
+  return out;
+}
+
+/* ======================================================== model dialog */
+function openModelDialog(m) {
+  editingModel = m;
+  const f = $("#form-model");
+  f.reset();
+  $("#dlg-model-title").textContent = m ? "Edit model" : "Add model";
+  $("#btn-model-delete").hidden = !m;
+  f.path.value = m ? m.path : "";
+  f.name.value = m ? m.name : "";
+  f.role.value = m ? m.role : "model";
+  f.description.value = m ? m.description : "";
+  f.image.value = m ? m.image_path : "";
+  f.spec_type.value = m ? (m.spec_type || "") : "";
+  f.assistant.innerHTML = `<option value="">None</option>` +
+    assistantModels().filter(a => !m || a.id !== m.id).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+  f.assistant.value = m && m.assistant ? m.assistant : "";
+  $("#model-defaults-label").querySelector("input").checked = false;
+  $("#model-defaults-label").lastChild.textContent = selectedModelId
+    ? " Save the current run settings as this model's defaults" : " Save the current run settings as defaults";
+  updateModelDialog();
+  $("#dlg-model-error").hidden = true;
+  $("#dlg-model").showModal();
+}
+
+function updateModelDialog() {
+  const f = $("#form-model");
+  const isAssistant = f.role.value === "assistant";
+  f.assistant.closest("label").hidden = isAssistant;
+  f.spec_type.closest("label").hidden = !isAssistant;
+  $("#model-defaults-label").hidden = isAssistant;
+}
+$("#form-model").role.addEventListener("change", updateModelDialog);
+
+$("#btn-pick-gguf").addEventListener("click", async () => {
+  const f = $("#form-model");
+  const p = await api().browse("gguf", f.path.value || S.models.models_dir);
+  if (!p) return;
+  f.path.value = p;
+  if (!f.name.value) {
+    const base = p.split(/[\\/]/).pop().replace(/\.gguf$/i, "").replace(/-0*1-of-\d+$/, "");
+    f.name.value = base.replace(/[-_]+/g, " ");
+    if (/assistant|draft|mtp|eagle/i.test(base)) f.role.value = "assistant";
+    updateModelDialog();
+  }
+});
+
+$("#btn-pick-image").addEventListener("click", async () => {
+  const f = $("#form-model");
+  const p = await api().browse("image", f.image.value || f.path.value || S.models.models_dir);
+  if (p) f.image.value = p;
+});
+
+$("#form-model").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target;
+  const isAssistant = f.role.value === "assistant";
+  const entry = {
+    id: editingModel ? editingModel.id : "",
+    name: f.name.value.trim(),
+    description: f.description.value.trim(),
+    path: f.path.value.trim(),
+    image: f.image.value.trim(),
+    role: f.role.value,
+    assistant: isAssistant ? "" : f.assistant.value,
+    spec_type: isAssistant ? f.spec_type.value : "",
+    defaults: editingModel ? (editingModel.defaults || {}) : {},
+  };
+  if (!isAssistant && f.save_defaults.checked) entry.defaults = diffFromModelDefaults(readSettings());
+  const r = await api().save_model(entry, editingModel ? editingModel.id : null);
+  if (!r.ok) { $("#dlg-model-error").textContent = r.error; $("#dlg-model-error").hidden = false; return; }
+  $("#dlg-model").close();
+  imageCache.clear();
+  await refresh();
+  if (!editingModel && !isAssistant) selectModel(r.id);
+  toast(editingModel ? "Model updated" : "Model added");
+});
+
+$("#btn-model-delete").addEventListener("click", async () => {
+  if (!editingModel) return;
+  if (!confirm(`Remove “${editingModel.name}” from the list?\n\nThe .gguf file on disk is not deleted.`)) return;
+  const r = await api().delete_model(editingModel.id);
+  if (!r.ok) return toast(r.error, true);
+  $("#dlg-model").close();
+  if (selectedModelId === editingModel.id) selectedModelId = null;
+  await refresh();
+  toast("Model removed from the list");
+});
+
+$$("[data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
+
+/* ================================================================ server */
+$("#btn-start").addEventListener("click", async () => {
+  const btn = $("#btn-start");
+  btn.disabled = true;
+  try {
+    if (lastState && lastState.state !== "stopped" && lastState.state !== "crashed") {
+      const r = await api().stop();
+      if (!r.ok) toast(r.error, true);
+    } else {
+      if (!selectedModelId) return toast("Pick a model first", true);
+      $("#log").textContent = "";
+      logOffset = 0;
+      const r = await api().start(selectedModelId, currentAssistantId(), readSettings(), activeConfig);
+      if (!r.ok) return toast(r.error, true);
+      openLog(true);
+    }
+    await poll();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+async function poll() {
+  if (poll.busy) return;
+  poll.busy = true;
+  try {
+    const r = await api().poll(logOffset);
+    if (r.offset < logOffset) $("#log").textContent = "";  // new run
+    logOffset = r.offset;
+    if (r.log) appendLog(r.log);
+    renderStatus(r.status);
+  } catch (e) { /* window closing */ }
+  finally { poll.busy = false; }
+}
+
+function appendLog(text) {
+  const el = $("#log");
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.textContent += text;
+  if (el.textContent.length > 400000) el.textContent = el.textContent.slice(-300000);
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+const STATE_TEXT = {
+  stopped: () => "Stopped",
+  starting: () => "Starting…",
+  loading: () => "Loading model…",
+  ready: s => `Ready · ${s.model}${s.assistant ? " + assistant" : ""} · :${s.port}`,
+  crashed: s => `Stopped with an error (code ${s.exit_code})`,
+  error: () => "Server error",
+  unknown: () => "Running",
+};
+
+function renderStatus(s) {
+  const changed = !lastState || lastState.state !== s.state;
+  lastState = s;
+  $("#status-pill").dataset.state = s.state;
+  $("#status-text").textContent = (STATE_TEXT[s.state] || STATE_TEXT.unknown)(s);
+  const running = !["stopped", "crashed"].includes(s.state);
+  const btn = $("#btn-start");
+  btn.textContent = running ? "■ Stop" : "▶ Start";
+  btn.classList.toggle("primary", !running);
+  btn.classList.toggle("stop", running);
+  $("#btn-opencode").disabled = s.state !== "ready";
+  $("#log-sub").textContent = running ? `${s.model}${s.config ? " · " + s.config : ""}` : "";
+  if (changed && s.state === "ready") toast("Server is ready 🦙");
+  if (changed && s.state === "crashed") { openLog(true); toast("The server stopped with an error, see the log", true); }
+}
+
+/* =================================================================== log */
+function openLog(open) {
+  const d = $("#log-drawer");
+  d.classList.toggle("collapsed", !open);
+  $("#btn-log-toggle").textContent = (open ? "▾" : "▸") + " Server log";
+  if (open) { const el = $("#log"); el.scrollTop = el.scrollHeight; }
+}
+$("#btn-log-toggle").addEventListener("click", () => openLog($("#log-drawer").classList.contains("collapsed")));
+$("#btn-log-clear").addEventListener("click", () => ($("#log").textContent = ""));
+$("#btn-log-popout").addEventListener("click", async () => {
+  const r = await api().pop_out_log();
+  if (!r.ok) toast(r.error, true);
+});
+
+/* ============================================================== opencode */
+$("#btn-opencode").addEventListener("click", async () => {
+  const check = await api().opencode_check();
+  const warn = $("#oc-warning");
+  if (check.config_matches !== true && lastState) {
+    const alias = lastState.alias || "local";
+    warn.innerHTML = `${check.config_matches === null ? "No OpenCode config found." : `Your OpenCode config doesn't seem to point at port ${check.port}.`}
+      Add this to <code>~/.config/opencode/opencode.json</code> so OpenCode uses this server:
+      <pre>${esc(JSON.stringify({
+        $schema: "https://opencode.ai/config.json",
+        provider: { local: { npm: "@ai-sdk/openai-compatible", name: "llama.cpp",
+          options: { baseURL: `http://localhost:${check.port}/v1`, apiKey: "sk-local" },
+          models: { [alias]: { name: alias } } } },
+        model: `local/${alias}`,
+      }, null, 2))}</pre>`;
+    warn.hidden = false;
+  } else warn.hidden = true;
+
+  const list = $("#oc-recent");
+  list.innerHTML = S.recent_folders.length ? "" : `<div class="empty">No recent folders yet. Choose a project folder.</div>`;
+  for (const folder of S.recent_folders) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "recent-item";
+    const name = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+    b.innerHTML = `📂 <span><div class="r-name">${esc(name)}</div><div class="r-path">${esc(folder)}</div></span>`;
+    b.addEventListener("click", () => launchOpencode(folder));
+    list.appendChild(b);
+  }
+  $("#dlg-opencode").showModal();
+});
+
+$("#btn-oc-browse").addEventListener("click", async () => {
+  const p = await api().browse("folder", S.recent_folders[0] || "");
+  if (p) launchOpencode(p);
+});
+
+async function launchOpencode(folder) {
+  const r = await api().launch_opencode(folder);
+  if (!r.ok) return toast(r.error, true);
+  $("#dlg-opencode").close();
+  S.recent_folders = [folder, ...S.recent_folders.filter(f => f !== folder)].slice(0, 8);
+  toast("OpenCode launched");
+}
+
+/* ================================================================ topbar */
+$("#btn-reload").addEventListener("click", async () => { imageCache.clear(); await refresh(); toast("Reloaded"); });
+$("#btn-config-folder").addEventListener("click", () => api().open_config_folder());
+$("#btn-models-folder").addEventListener("click", () => api().open_models_folder());
+
+/* =============================================================== monitor */
+const HISTORY = 120;  // seconds kept in the charts
+const hist = { tok: [], gpu: [], cpu: [], mem: [], diskR: [], diskW: [], netR: [], netS: [] };
+let currentView = "models";
+let lastMetrics = null;
+
+function pushHist(key, v) {
+  const a = hist[key];
+  a.push(v == null || isNaN(v) ? null : v);
+  if (a.length > HISTORY) a.shift();
+}
+
+function fmtBytes(b, digits = 1) {
+  if (b == null) return "–";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b.toFixed(i === 0 ? 0 : digits)} ${u[i]}`;
+}
+const fmtRate = b => b == null ? "–" : fmtBytes(b) + "/s";
+const fmtNum = n => n == null ? "–" : Number(n).toLocaleString();
+const pct = n => n == null ? "–" : `${Math.round(n)}%`;
+const kv = rows => rows.filter(r => r && r[1] != null && r[1] !== "")
+  .map(([k, v]) => `<span class="k">${esc(k)}</span><span class="v">${esc(v)}</span>`).join("");
+
+/** Normalize any CSS color (var(), rgb(), hex) to #rrggbb so alpha can be appended. */
+function toHex(color) {
+  if (!color) return null;
+  const probe = toHex.el || (toHex.el = document.body.appendChild(Object.assign(document.createElement("i"), { hidden: true })));
+  probe.style.color = "";
+  probe.style.color = color;
+  if (!probe.style.color) return null;
+  probe.hidden = false;
+  const rgb = getComputedStyle(probe).color.match(/\d+(\.\d+)?/g);
+  probe.hidden = true;
+  if (!rgb) return null;
+  return "#" + rgb.slice(0, 3).map(v => Math.round(+v).toString(16).padStart(2, "0")).join("");
+}
+
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+/** Draw one or two series as smooth area charts. */
+function spark(id, series, { max = null, colors = null } = {}) {
+  const c = document.getElementById(id);
+  if (!c || !c.offsetParent) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const all = series.flat().filter(v => v != null);
+  const top = max ?? Math.max(1, ...all) * 1.15;
+  const card = c.closest(".metric-card");
+  const main = toHex(card ? getComputedStyle(card).getPropertyValue("--c").trim() : "") || toHex(cssVar("--accent"));
+  const palette = colors || [main, "#f6d32d"];
+  // baseline grid
+  g.strokeStyle = cssVar("--border"); g.lineWidth = 1;
+  g.beginPath(); g.moveTo(0, h - .5); g.lineTo(w, h - .5); g.stroke();
+  series.forEach((data, si) => {
+    const step = w / (HISTORY - 1);
+    const off = HISTORY - data.length;
+    const pts = data.map((v, i) => v == null ? null : [(i + off) * step, h - 2 - (Math.min(v, top) / top) * (h - 6)]);
+    const color = palette[si % palette.length];
+    let seg = [];
+    const flush = () => {
+      if (seg.length < 2) { seg = []; return; }
+      const grad = g.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, color + "55"); grad.addColorStop(1, color + "00");
+      g.beginPath(); g.moveTo(seg[0][0], h);
+      seg.forEach(p => g.lineTo(p[0], p[1]));
+      g.lineTo(seg[seg.length - 1][0], h); g.closePath();
+      g.fillStyle = grad; g.fill();
+      g.beginPath(); seg.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+      g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+      seg = [];
+    };
+    pts.forEach(p => p ? seg.push(p) : flush());
+    flush();
+  });
+}
+
+function setBar(id, ratio) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const r = Math.max(0, Math.min(1, ratio || 0));
+  el.style.width = `${r * 100}%`;
+  el.classList.toggle("warn", r > 0.8 && r <= 0.93);
+  el.classList.toggle("bad", r > 0.93);
+}
+
+async function pollMetrics() {
+  if (pollMetrics.busy) return;
+  pollMetrics.busy = true;
+  try {
+    const m = await api().metrics();
+    if (m && m.time && (!lastMetrics || m.time !== lastMetrics.time)) {
+      lastMetrics = m;
+      recordMetrics(m);
+      renderMini(m);
+      if (currentView === "monitor") renderMonitor(m);
+    }
+  } catch (e) { /* closing */ }
+  finally { pollMetrics.busy = false; }
+}
+
+function recordMetrics(m) {
+  const gpu = (m.gpus || [])[0];
+  const running = lastState && !["stopped", "crashed"].includes(lastState.state);
+  pushHist("tok", running ? (m.live ? m.live.gen_tps : 0) : null);
+  pushHist("gpu", gpu ? gpu.util : null);
+  pushHist("cpu", m.cpu ? m.cpu.percent : null);
+  pushHist("mem", m.mem ? m.mem.percent : null);
+  pushHist("diskR", m.disk ? m.disk.read_bps : null);
+  pushHist("diskW", m.disk ? m.disk.write_bps : null);
+  pushHist("netR", m.net ? m.net.recv_bps : null);
+  pushHist("netS", m.net ? m.net.sent_bps : null);
+}
+
+function tokenHeadline(m) {
+  const live = m.live && m.live.busy ? m.live.gen_tps : null;
+  const last = m.tokens && m.tokens.last && m.tokens.last.gen_tps;
+  if (live) return { value: live, tag: "generating" };
+  if (last) return { value: last, tag: "last reply" };
+  return { value: null, tag: "" };
+}
+
+function renderMini(m) {
+  const gpu = (m.gpus || [])[0];
+  const t = tokenHeadline(m);
+  const items = [];
+  if (t.value != null) items.push(`<div class="ms tok"><b>${t.value.toFixed(1)}</b>tok/s</div>`);
+  if (m.cpu) items.push(`<div class="ms"><b>${pct(m.cpu.percent)}</b>CPU</div>`);
+  if (m.mem) items.push(`<div class="ms"><b>${pct(m.mem.percent)}</b>RAM</div>`);
+  if (gpu) {
+    items.push(`<div class="ms"><b>${pct(gpu.util)}</b>GPU</div>`);
+    if (gpu.mem_total) items.push(`<div class="ms"><b>${(gpu.mem_used / 1024).toFixed(1)}/${(gpu.mem_total / 1024).toFixed(0)}G</b>VRAM</div>`);
+  }
+  $("#mini-stats").innerHTML = items.join("");
+}
+
+function renderMonitor(m) {
+  const T = m.tokens || {};
+  const last = T.last || {};
+  const running = lastState && !["stopped", "crashed"].includes(lastState.state);
+
+  // tokens
+  const head = tokenHeadline(m);
+  $("#tok-value").textContent = head.value != null ? head.value.toFixed(1) : "–";
+  $("#tok-tag").textContent = head.tag;
+  spark("spark-tok", [hist.tok]);
+  $("#tok-details").innerHTML = (last.gen_tps || last.prompt_tps) ? kv([
+    ["Last reply: generation", last.gen_tps != null ? `${last.gen_tps.toFixed(1)} tok/s · ${fmtNum(last.gen_tokens)} tokens` : null],
+    ["Last reply: prompt reading", last.prompt_tps != null ? `${last.prompt_tps.toFixed(0)} tok/s · ${fmtNum(last.prompt_tokens)} tokens` : null],
+    ["Last reply: time", last.gen_ms != null ? `${((last.gen_ms + (last.prompt_ms || 0)) / 1000).toFixed(1)} s` : null],
+    ["Assistant acceptance", last.draft_rate != null ? `${(last.draft_rate * 100).toFixed(0)}% · ${last.draft_mean_len.toFixed(2)} tokens/step` : null],
+  ]) : `<span class="k">${running ? "Send a message to the model to see its speed." : "Start a model to see its speed."}</span><span></span>`;
+
+  // context
+  const L = m.live;
+  if (L && L.ctx_total) {
+    $("#ctx-value").textContent = fmtNum(L.ctx_used);
+    $("#ctx-unit").textContent = `/ ${fmtNum(L.ctx_total)} tokens`;
+    setBar("ctx-bar", L.ctx_used / L.ctx_total);
+    $("#ctx-details").innerHTML = kv([["Used", pct(100 * L.ctx_used / L.ctx_total)], ["Slots busy", `${L.busy} / ${L.slots}`]]);
+  } else {
+    $("#ctx-value").textContent = "–"; $("#ctx-unit").textContent = ""; setBar("ctx-bar", 0);
+    $("#ctx-details").innerHTML = "";
+  }
+
+  // gpu
+  const gpu = (m.gpus || [])[0];
+  $("#m-gpu").hidden = !gpu;
+  if (gpu) {
+    $("#gpu-title").textContent = gpu.name || "GPU";
+    $("#gpu-value").textContent = gpu.util != null ? Math.round(gpu.util) : "–";
+    spark("spark-gpu", [hist.gpu], { max: 100 });
+    $("#vram-text").textContent = gpu.mem_total ? `${(gpu.mem_used / 1024).toFixed(2)} / ${(gpu.mem_total / 1024).toFixed(1)} GB` : "";
+    setBar("vram-bar", gpu.mem_total ? gpu.mem_used / gpu.mem_total : 0);
+    $("#gpu-details").innerHTML = kv([
+      ["Temperature", gpu.temp != null ? `${Math.round(gpu.temp)} °C` : null],
+      ["Power", gpu.power != null ? `${gpu.power.toFixed(0)} W${gpu.power_limit ? " / " + gpu.power_limit.toFixed(0) + " W" : ""}` : null],
+      ["Clock", gpu.clock != null ? `${Math.round(gpu.clock)} MHz` : null],
+      ["Fan", gpu.fan != null ? `${Math.round(gpu.fan)}%` : null],
+    ]);
+  }
+
+  // cpu
+  if (m.cpu) {
+    $("#cpu-value").textContent = Math.round(m.cpu.percent);
+    spark("spark-cpu", [hist.cpu], { max: 100 });
+    $("#cpu-cores").innerHTML = m.cpu.per_core.map(v => `<span style="height:${Math.max(4, v)}%" title="${Math.round(v)}%"></span>`).join("");
+    $("#cpu-details").innerHTML = kv([
+      ["Threads", m.cpu.cores],
+      ["Frequency", m.cpu.freq_mhz ? `${(m.cpu.freq_mhz / 1000).toFixed(2)} GHz` : null],
+      ["Temperature", m.cpu.temp != null ? `${Math.round(m.cpu.temp)} °C` : null],
+      ["Load (1/5/15 min)", m.cpu.load ? m.cpu.load.map(v => v.toFixed(2)).join(" / ") : null],
+    ]);
+  }
+
+  // memory
+  if (m.mem) {
+    $("#mem-value").textContent = (m.mem.used / 1024 ** 3).toFixed(1);
+    $("#mem-unit").textContent = `/ ${(m.mem.total / 1024 ** 3).toFixed(1)} GB`;
+    spark("spark-mem", [hist.mem], { max: 100 });
+    setBar("mem-bar", m.mem.percent / 100);
+    $("#mem-details").innerHTML = kv([
+      ["Used", pct(m.mem.percent)],
+      ["Swap", m.mem.swap_total ? `${fmtBytes(m.mem.swap_used)} / ${fmtBytes(m.mem.swap_total, 0)}` : "none"],
+    ]);
+  }
+
+  // llama-server process
+  const P = m.process;
+  $("#proc-value").textContent = P ? P.cpu.toFixed(0) : "–";
+  $("#proc-details").innerHTML = P ? kv([
+    ["RAM", fmtBytes(P.rss)],
+    ["Threads", P.threads],
+    ["Model", lastState && lastState.model],
+    ["Address", lastState && lastState.port ? `${lastState.host}:${lastState.port}` : null],
+  ]) : `<span class="k">Not running</span><span></span>`;
+
+  // disk
+  if (m.disk) {
+    const total = (m.disk.read_bps || 0) + (m.disk.write_bps || 0);
+    const [v, u] = fmtRate(total).split(" ");
+    $("#disk-value").textContent = v; $("#disk-unit").textContent = u || "";
+    spark("spark-disk", [hist.diskR, hist.diskW]);
+    $("#disk-details").innerHTML = kv([
+      ["Read", fmtRate(m.disk.read_bps)], ["Write", fmtRate(m.disk.write_bps)],
+      ["Free (models disk)", m.disk.free != null ? `${fmtBytes(m.disk.free)} of ${fmtBytes(m.disk.total, 0)}` : null],
+    ]);
+  }
+
+  // network
+  if (m.net) {
+    const total = (m.net.recv_bps || 0) + (m.net.sent_bps || 0);
+    const [v, u] = fmtRate(total).split(" ");
+    $("#net-value").textContent = v; $("#net-unit").textContent = u || "";
+    spark("spark-net", [hist.netR, hist.netS]);
+    $("#net-details").innerHTML = kv([["Download", fmtRate(m.net.recv_bps)], ["Upload", fmtRate(m.net.sent_bps)]]);
+  }
+
+  // session
+  $("#session-details").innerHTML = kv([
+    ["Replies", fmtNum(T.requests)],
+    ["Prompt tokens read", fmtNum(T.prompt_tokens)],
+    ["Tokens generated", fmtNum(T.gen_tokens)],
+    ["Average speed", T.avg_gen_tps ? `${T.avg_gen_tps.toFixed(1)} tok/s` : "–"],
+    ["Assistant acceptance", T.draft_rate != null ? `${(T.draft_rate * 100).toFixed(0)}%` : null],
+    ["Uptime", lastState && lastState.started && running ? fmtDuration(Date.now() / 1000 - lastState.started) : null],
+  ]);
+
+  $("#monitor-hint").textContent = m.psutil ? "Updated every second" : "Install psutil for CPU, memory and disk metrics";
+}
+
+function fmtDuration(s) {
+  s = Math.floor(s);
+  const h = Math.floor(s / 3600), mi = Math.floor((s % 3600) / 60), se = s % 60;
+  return h ? `${h}h ${mi}m` : mi ? `${mi}m ${se}s` : `${se}s`;
+}
+
+function showView(view) {
+  currentView = view;
+  $$(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === view));
+  $("#view-models").hidden = view !== "models";
+  $("#view-monitor").hidden = view !== "monitor";
+  if (view === "monitor" && lastMetrics) renderMonitor(lastMetrics);
+}
+$$(".tab").forEach(t => t.addEventListener("click", () => showView(t.dataset.view)));
+$("#mini-stats").addEventListener("click", () => showView("monitor"));
+window.addEventListener("resize", () => { if (currentView === "monitor" && lastMetrics) renderMonitor(lastMetrics); });
+
+/* ================================================================= start */
+if (window.pywebview && window.pywebview.api) init();
+else window.addEventListener("pywebviewready", init);

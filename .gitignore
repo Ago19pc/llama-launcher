@@ -1,0 +1,8 @@
+# personal settings: your models, configurations and logs stay on your machine
+/config/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/

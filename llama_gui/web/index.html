@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Llama GUI</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============================================================ app shell -->
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">🦙</span>
+      <span class="brand-name">Llama GUI</span>
+    </div>
+    <div id="status-pill" class="status-pill" data-state="stopped">
+      <span class="dot"></span><span id="status-text">Stopped</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="models" role="tab">Models</button>
+      <button class="tab" data-view="monitor" role="tab">Monitor</button>
+    </nav>
+    <div class="mini-stats" id="mini-stats" title="Open the monitor"></div>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="btn-reload" title="Reload models and configurations">⟳</button>
+      <button class="icon-btn" id="btn-models-folder" title="Open models folder">📁</button>
+      <button class="icon-btn" id="btn-config-folder" title="Open config folder">⚙</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main class="layout">
+    <section class="content" id="view-monitor" hidden>
+      <div class="section-head">
+        <h2>Monitor</h2>
+        <span class="hint" id="monitor-hint">Updated every second</span>
+      </div>
+      <div class="metric-grid">
+        <div class="metric-card wide" id="m-tokens" style="--c:var(--accent)">
+          <div class="m-title"><span class="m-icon">⚡</span>Generation speed</div>
+          <div class="m-big"><span class="m-value" id="tok-value">–</span><span class="m-unit">tokens/s</span><span class="m-tag" id="tok-tag"></span></div>
+          <canvas class="spark" id="spark-tok"></canvas>
+          <div class="kv" id="tok-details"></div>
+        </div>
+        <div class="metric-card" id="m-context" style="--c:#2ec27e">
+          <div class="m-title"><span class="m-icon">🧠</span>Context</div>
+          <div class="m-big"><span class="m-value" id="ctx-value">–</span><span class="m-unit" id="ctx-unit"></span></div>
+          <div class="bar"><span id="ctx-bar"></span></div>
+          <div class="kv" id="ctx-details"></div>
+        </div>
+        <div class="metric-card" id="m-gpu" style="--c:#33d17a">
+          <div class="m-title"><span class="m-icon">🎮</span><span id="gpu-title">GPU</span></div>
+          <div class="m-big"><span class="m-value" id="gpu-value">–</span><span class="m-unit">%</span></div>
+          <canvas class="spark" id="spark-gpu"></canvas>
+          <div class="bar-label"><span>VRAM</span><span id="vram-text"></span></div>
+          <div class="bar"><span id="vram-bar"></span></div>
+          <div class="kv" id="gpu-details"></div>
+        </div>
+        <div class="metric-card" id="m-cpu" style="--c:#3584e4">
+          <div class="m-title"><span class="m-icon">🔲</span>CPU</div>
+          <div class="m-big"><span class="m-value" id="cpu-value">–</span><span class="m-unit">%</span></div>
+          <canvas class="spark" id="spark-cpu"></canvas>
+          <div class="cores" id="cpu-cores"></div>
+          <div class="kv" id="cpu-details"></div>
+        </div>
+        <div class="metric-card" id="m-mem" style="--c:#9141ac">
+          <div class="m-title"><span class="m-icon">💾</span>Memory</div>
+          <div class="m-big"><span class="m-value" id="mem-value">–</span><span class="m-unit" id="mem-unit"></span></div>
+          <canvas class="spark" id="spark-mem"></canvas>
+          <div class="bar"><span id="mem-bar"></span></div>
+          <div class="kv" id="mem-details"></div>
+        </div>
+        <div class="metric-card" id="m-server" style="--c:#ff7800">
+          <div class="m-title"><span class="m-icon">🦙</span>llama-server process</div>
+          <div class="m-big"><span class="m-value" id="proc-value">–</span><span class="m-unit">% CPU</span></div>
+          <div class="kv" id="proc-details"></div>
+        </div>
+        <div class="metric-card" id="m-disk" style="--c:#e5a50a">
+          <div class="m-title"><span class="m-icon">💿</span>Disk</div>
+          <div class="m-big"><span class="m-value" id="disk-value">–</span><span class="m-unit" id="disk-unit"></span></div>
+          <canvas class="spark" id="spark-disk"></canvas>
+          <div class="kv" id="disk-details"></div>
+        </div>
+        <div class="metric-card" id="m-net" style="--c:#e66197">
+          <div class="m-title"><span class="m-icon">🌐</span>Network</div>
+          <div class="m-big"><span class="m-value" id="net-value">–</span><span class="m-unit" id="net-unit"></span></div>
+          <canvas class="spark" id="spark-net"></canvas>
+          <div class="kv" id="net-details"></div>
+        </div>
+        <div class="metric-card" id="m-session" style="--c:#1c71d8">
+          <div class="m-title"><span class="m-icon">📊</span>This session</div>
+          <div class="kv big" id="session-details"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="content" id="view-models">
+      <div class="section-head">
+        <h2>Configurations</h2>
+        <span class="hint">Saved setups: model, assistant and settings</span>
+      </div>
+      <div id="configs" class="config-row"></div>
+
+      <div class="section-head">
+        <h2>Models</h2>
+        <span class="hint" id="vram-hint"></span>
+      </div>
+      <div id="models" class="model-grid"></div>
+    </section>
+
+    <aside class="panel">
+      <div class="panel-scroll">
+        <div class="selected-head">
+          <div id="sel-cover" class="sel-cover"></div>
+          <div>
+            <div class="eyebrow" id="sel-config">No configuration</div>
+            <div class="sel-name" id="sel-name">Pick a model</div>
+          </div>
+        </div>
+
+        <form id="settings" autocomplete="off" onsubmit="return false">
+          <fieldset class="group" id="assistant-group">
+            <label class="switch-row">
+              <span><b>Assistant (speculative decoding)</b><small>Faster generation with a draft/MTP model</small></span>
+              <input type="checkbox" name="use_assistant" class="switch">
+            </label>
+            <div class="row" id="assistant-pick">
+              <label>Assistant model
+                <select name="assistant_id"></select>
+              </label>
+            </div>
+            <div class="row three" id="assistant-opts">
+              <label>Draft tokens <input type="number" name="draft_n_max" min="1" max="32"></label>
+              <label>Min prob. <input type="number" name="draft_p_min" min="0" max="1" step="0.05"></label>
+              <label>GPU layers <input type="text" name="ngld"></label>
+            </div>
+          </fieldset>
+
+          <details class="group" open>
+            <summary>Context &amp; memory</summary>
+            <div class="row">
+              <label>Context size
+                <select name="ctx">
+                  <option value="2048">2K</option><option value="4096">4K</option>
+                  <option value="8192">8K</option><option value="16384">16K</option>
+                  <option value="32768">32K</option><option value="65536">64K</option>
+                  <option value="131072">128K</option><option value="262144">256K</option>
+                </select>
+              </label>
+              <label>GPU layers <input type="text" name="ngl" placeholder="auto"></label>
+            </div>
+            <div class="row">
+              <label>KV cache K
+                <select name="cache_type_k"><option>f16</option><option>q8_0</option><option>q5_1</option><option>q5_0</option><option>q4_1</option><option>q4_0</option><option>bf16</option><option>f32</option></select>
+              </label>
+              <label>KV cache V
+                <select name="cache_type_v"><option>f16</option><option>q8_0</option><option>q5_1</option><option>q5_0</option><option>q4_1</option><option>q4_0</option><option>bf16</option><option>f32</option></select>
+              </label>
+            </div>
+            <div class="row">
+              <label>Flash attention
+                <select name="flash_attn"><option>auto</option><option>on</option><option>off</option></select>
+              </label>
+              <label>Parallel slots <input type="number" name="parallel" min="1" max="64"></label>
+            </div>
+            <label class="switch-row small">
+              <span>Keep KV cache in RAM <small>(-nkvo, frees VRAM)</small></span>
+              <input type="checkbox" name="no_kv_offload" class="switch">
+            </label>
+          </details>
+
+          <details class="group">
+            <summary>Sampling</summary>
+            <div class="row">
+              <label>Temperature <input type="number" name="temp" min="0" max="5" step="0.05"></label>
+              <label>Top P <input type="number" name="top_p" min="0" max="1" step="0.01"></label>
+            </div>
+            <div class="row">
+              <label>Top K <input type="number" name="top_k" min="0" max="1000"></label>
+              <label>Min P <input type="number" name="min_p" min="0" max="1" step="0.01"></label>
+            </div>
+            <label class="switch-row small">
+              <span>Use model chat template <small>(--jinja)</small></span>
+              <input type="checkbox" name="jinja" class="switch">
+            </label>
+          </details>
+
+          <details class="group">
+            <summary>Server</summary>
+            <div class="row three">
+              <label>Host <input type="text" name="host"></label>
+              <label>Port <input type="number" name="port" min="1" max="65535"></label>
+              <label>Model alias <input type="text" name="alias"></label>
+            </div>
+            <label class="full">Extra arguments
+              <input type="text" name="extra_args" placeholder="e.g. --threads 8 --mlock">
+            </label>
+          </details>
+
+          <details class="group" id="cmd-group">
+            <summary>Command preview</summary>
+            <pre id="cmd-preview" class="cmd"></pre>
+          </details>
+        </form>
+      </div>
+
+      <div class="panel-actions">
+        <button class="btn ghost" id="btn-save-config" title="Save these settings as a configuration">＋ Save configuration</button>
+        <div class="action-row">
+          <button class="btn primary big" id="btn-start">▶ Start</button>
+          <button class="btn big" id="btn-opencode" title="Open OpenCode connected to this server" disabled>⌘ OpenCode</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <section id="log-drawer" class="log-drawer collapsed">
+    <div class="log-head">
+      <button class="log-toggle" id="btn-log-toggle">▸ Server log</button>
+      <span class="log-sub" id="log-sub"></span>
+      <div class="spacer"></div>
+      <button class="btn small ghost" id="btn-log-clear">Clear view</button>
+      <button class="btn small ghost" id="btn-log-popout">Pop out ↗</button>
+    </div>
+    <pre id="log" class="log"></pre>
+  </section>
+</div>
+
+<!-- ============================================================ setup -->
+<div id="setup" class="setup" hidden>
+  <div class="setup-card">
+    <div class="setup-logo">🦙</div>
+    <h1>Welcome to Llama GUI</h1>
+    <p class="muted">Tell me where llama.cpp and your models live. You can change this later in <code>config/models.json</code>.</p>
+    <label>llama.cpp folder
+      <div class="input-btn"><input id="setup-llama" type="text"><button class="btn" data-browse="setup-llama" data-kind="folder">Browse</button></div>
+    </label>
+    <label>Server program <small class="muted">(relative to the llama.cpp folder, or absolute)</small>
+      <input id="setup-binary" type="text">
+    </label>
+    <label>Models folder
+      <div class="input-btn"><input id="setup-models" type="text"><button class="btn" data-browse="setup-models" data-kind="folder">Browse</button></div>
+    </label>
+    <p id="setup-error" class="error" hidden></p>
+    <button class="btn primary big" id="btn-setup-done">Let's go</button>
+  </div>
+</div>
+
+<!-- ============================================================ dialogs -->
+<dialog id="dlg-model" class="dialog">
+  <form method="dialog" id="form-model" autocomplete="off">
+    <h3 id="dlg-model-title">Add model</h3>
+    <label>Model file (.gguf)
+      <div class="input-btn"><input name="path" type="text" required placeholder="/path/to/model.gguf"><button type="button" class="btn" id="btn-pick-gguf">Browse</button></div>
+    </label>
+    <div class="row">
+      <label>Name <input name="name" type="text" required></label>
+      <label>Type
+        <select name="role"><option value="model">Main model</option><option value="assistant">Assistant / draft model</option></select>
+      </label>
+    </div>
+    <label>Short description <input name="description" type="text"></label>
+    <label>Cover image <small class="muted">(optional)</small>
+      <div class="input-btn"><input name="image" type="text"><button type="button" class="btn" id="btn-pick-image">Browse</button></div>
+    </label>
+    <div class="row" id="model-assistant-row">
+      <label>Default assistant
+        <select name="assistant"></select>
+      </label>
+      <label>Speculative type
+        <select name="spec_type"><option value="">default (draft-mtp)</option><option>draft-mtp</option><option>draft-simple</option><option>draft-eagle3</option><option>draft-dflash</option></select>
+      </label>
+    </div>
+    <label id="model-defaults-label" class="check-inline"><input type="checkbox" name="save_defaults"> Save the current run settings as this model's defaults</label>
+    <p class="error" id="dlg-model-error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn danger ghost" id="btn-model-delete" hidden>Remove from list</button>
+      <div class="spacer"></div>
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-config" class="dialog">
+  <form method="dialog" id="form-config" autocomplete="off">
+    <h3 id="dlg-config-title">Save configuration</h3>
+    <label>Name <input name="name" type="text" required placeholder="e.g. Heretic + assistant"></label>
+    <label>Description <small class="muted">(optional)</small><input name="description" type="text"></label>
+    <p class="muted small" id="dlg-config-summary"></p>
+    <p class="error" id="dlg-config-error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn danger ghost" id="btn-config-delete" hidden>Delete</button>
+      <div class="spacer"></div>
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-opencode" class="dialog">
+  <form method="dialog" autocomplete="off">
+    <h3>Open OpenCode in…</h3>
+    <div id="oc-warning" class="note" hidden></div>
+    <div id="oc-recent" class="recent-list"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <div class="spacer"></div>
+      <button type="button" class="btn primary" id="btn-oc-browse">Choose folder…</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+[
+  {
+    "name": "Everyday",
+    "description": "My Model with the draft assistant",
+    "model": "my-model",
+    "assistant": "my-draft",
+    "settings": {
+      "ctx": 32768,
+      "cache_type_k": "q8_0",
+      "cache_type_v": "q8_0"
+    }
+  },
+  {
+    "name": "Solo",
+    "model": "my-model",
+    "assistant": null,
+    "settings": {}
+  }
+]

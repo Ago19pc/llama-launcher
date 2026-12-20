@@ -1,0 +1,28 @@
+{
+  "llama_cpp_dir": "~/llama.cpp",
+  "server_binary": "build/bin/llama-server",
+  "models_dir": "~/llm-models",
+  "models": [
+    {
+      "id": "my-model",
+      "name": "My Model 8B",
+      "description": "A short description shown on the card.",
+      "folder": "my-model",
+      "file": "my-model-Q4_K_M.gguf",
+      "image": "cover.png",
+      "assistant": "my-draft",
+      "defaults": {
+        "ctx": 32768,
+        "temp": 0.7
+      }
+    },
+    {
+      "id": "my-draft",
+      "name": "My Model draft",
+      "folder": "my-model",
+      "file": "my-model-draft-Q8_0.gguf",
+      "role": "assistant",
+      "spec_type": "draft-simple"
+    }
+  ]
+}
