@@ -18,7 +18,12 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r packaging/requirements-build.txt
-      - run: python packaging/build.py exe
+      - name: Build
+        shell: bash
+        run: |
+          python packaging/build.py exe 2>&1 | tee build.log; rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then tail -n 25 build.log | sed 's/^/::error::/'; fi
+          exit $rc
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: dist/release/*, if-no-files-found: error }
 
@@ -29,7 +34,12 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r packaging/requirements-build.txt
-      - run: python packaging/build.py macapp
+      - name: Build
+        shell: bash
+        run: |
+          python packaging/build.py macapp 2>&1 | tee build.log; rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then tail -n 25 build.log | sed 's/^/::error::/'; fi
+          exit $rc
       - uses: actions/upload-artifact@v4
         with: { name: macos, path: dist/release/*, if-no-files-found: error }
 
@@ -38,7 +48,12 @@ jobs:
     container: ubuntu:22.04   # older glibc, so the AppImage runs on more distros
     steps:
       - uses: actions/checkout@v4
-      - run: packaging/build-appimage.sh
+      - name: Build
+        shell: bash
+        run: |
+          packaging/build-appimage.sh 2>&1 | tee build.log; rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then tail -n 25 build.log | sed 's/^/::error::/'; fi
+          exit $rc
       - uses: actions/upload-artifact@v4
         with: { name: appimage, path: dist/release/*, if-no-files-found: error }
 

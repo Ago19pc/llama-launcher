@@ -71,12 +71,6 @@ def main() -> None:
             "--onedir", "--icon", str(PACKAGING / "icon.icns"),
             "--osx-bundle-identifier", "io.github.ago19pc.llamalauncher"])
         app = DIST / "Llama Launcher.app"
-        plist = app / "Contents" / "Info.plist"
-        subprocess.run(["plutil", "-replace", "CFBundleShortVersionString", "-string", v, str(plist)], check=True)
-        subprocess.run(["plutil", "-replace", "CFBundleVersion", "-string", v, str(plist)], check=True)
-        subprocess.run(["plutil", "-replace", "NSHighResolutionCapable", "-bool", "true", str(plist)], check=True)
-        # ad-hoc signature so Apple Silicon runs it after the plist edit
-        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True)
         out = RELEASE / f"LlamaLauncher-{v}-macos-{arch()}.zip"
         out.unlink(missing_ok=True)
         subprocess.run(["ditto", "-c", "-k", "--sequential-rsrc", "--keepParent", str(app), str(out)], check=True)
