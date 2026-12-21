@@ -11,6 +11,17 @@ No Python needed. Then open **🧰 Tools** in the app to download llama.cpp and 
 
 `SHA256SUMS.txt` has the checksums of every file.
 
+## What's new in 0.3.0
+
+- **Voice for OpenCode, all on your computer.** Press 🎙, say what you want, and it goes to the OpenCode session you looked at last (terminal or desktop app); the answer is read aloud in short, without code, diffs or paths. English by default, Italian optional.
+  - Set it up once in **🧰 Tools → Voice**: whisper.cpp (speech to text), the Kokoro voice engine (text to speech) and the voice models, each checked against its published checksum. **Try it** says a sentence and writes it back.
+  - **Always listening** or **Push to talk**: hold the button, or press Ctrl+Alt+Space to start and again to send. On GNOME one click makes that shortcut work in every app; elsewhere bind any system shortcut to `llama-launcher --ptt`.
+  - **Talk over it** to stop the answer. While OpenCode works, say "stop" to stop the agent, or anything else to add to its task.
+- **Memory bars before you start**: RAM and VRAM split into model weights, KV cache, compute buffers, vision projector and assistant, estimated by llama.cpp itself. Move each part between GPU and RAM with one click; a warning says what to change when something doesn't fit. While the model runs, they show what it really uses.
+- The settings panel is wider and you can drag its edge to resize it.
+- Fewer requests to GitHub (answers are cached), so its hourly limit isn't reached; if it is, the app says when to try again.
+- CUDA builds your driver can't run no longer look like a request to update it.
+
 ## What's new in 0.2.2
 
 - **Mac: downloads work again.** The app couldn't verify GitHub's and Hugging Face's certificates, so it couldn't download llama.cpp, models or updates (the "Download for me" button stayed grey). It now ships its own list of trusted certificates.
