@@ -24,17 +24,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
-      - name: Python in the Ubuntu 22.04 container
+      # Ubuntu 22.04 keeps the engine working on older Linux systems. Its own Python is 3.10,
+      # which only gets onnxruntime 1.23 (5x slower for Kokoro), so uv brings Python 3.12.
+      - name: Python 3.12 in the Ubuntu 22.04 container
         if: matrix.container
         run: |
           apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            python3 python3-venv python3-pip libpython3-dev ca-certificates curl binutils
-          python3 -m venv /venv && echo "/venv/bin" >> "$GITHUB_PATH"
+            ca-certificates curl binutils
+          curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed -p 3.12 /venv && echo "/venv/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         if: ${{ !matrix.container }}
         with: { python-version: "3.12" }
-      - run: python -m pip install -r kokoro_engine/requirements.txt
+      - run: python -m pip install -r kokoro_engine/requirements.txt && python -c "import onnxruntime as o; print('onnxruntime', o.__version__)"
       - name: Build
         shell: bash
         run: |

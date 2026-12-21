@@ -1,2 +1,4 @@
 kokoro-onnx==0.6.1
+# 1.23 (the last one for Python 3.10) is about 5x slower with Kokoro's int8 model
+onnxruntime==1.32.0
 pyinstaller==6.22.3
