@@ -139,7 +139,7 @@ def whisper_options(rel: dict | None = None) -> dict:
 
 
 def _find_exe(root: Path, name: str) -> Path | None:
-    hits = sorted(root.rglob(name + EXE), key=lambda p: len(p.parts))
+    hits = sorted((p for p in root.rglob(name + EXE) if p.is_file()), key=lambda p: len(p.parts))
     return hits[0] if hits else None
 
 
