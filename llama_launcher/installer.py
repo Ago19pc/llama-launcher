@@ -89,6 +89,14 @@ def latest_llama_release() -> dict:
     raise RuntimeError("No llama.cpp release with prebuilt binaries found")
 
 
+def _cuda_note(ver: str, cuda: tuple | None) -> str:
+    """Why a CUDA build can't run here, without sounding like the user must update anything."""
+    if not cuda:
+        return "for NVIDIA GPUs (no NVIDIA driver found)"
+    return (f"not for this computer: your NVIDIA driver goes up to CUDA {cuda[0]}.{cuda[1]}. "
+            "No need to update anything: the recommended build works with it")
+
+
 def llama_options(rel: dict | None = None) -> dict:
     """Builds that run on this machine, best first, with one marked recommended."""
     rel = rel or latest_llama_release()
@@ -113,7 +121,7 @@ def llama_options(rel: dict | None = None) -> dict:
         plat = "ubuntu"
         for ver in ("13.5", "12.8"):
             add(f"cuda-{ver}", f"NVIDIA CUDA {ver}", f"llama-{tag}-bin-{plat}-cuda-{ver}-{arch}.tar.gz",
-                "fastest on NVIDIA GPUs" if cuda_ok(ver) else f"needs a driver for CUDA {ver}+",
+                "fastest on NVIDIA GPUs" if cuda_ok(ver) else _cuda_note(ver, cuda),
                 f"cudart-llama-{tag}-bin-{plat}-cuda-{ver}-{arch}.tar.gz", ok=cuda_ok(ver))
         add("vulkan", "Vulkan (any GPU)", f"llama-{tag}-bin-{plat}-vulkan-{arch}.tar.gz", "AMD, Intel and NVIDIA GPUs")
         add("cpu", "CPU only", f"llama-{tag}-bin-{plat}-{arch}.tar.gz", "no GPU acceleration")
@@ -122,7 +130,7 @@ def llama_options(rel: dict | None = None) -> dict:
         for ver, cudart in (("13.5", "cudart-llama-bin-win-cuda-13.5-x64.zip"),
                             ("12.4", "cudart-llama-bin-win-cuda-12.4-x64.zip")):
             add(f"cuda-{ver}", f"NVIDIA CUDA {ver}", f"llama-{tag}-bin-win-cuda-{ver}-{arch}.zip",
-                "fastest on NVIDIA GPUs" if cuda_ok(ver) else f"needs a driver for CUDA {ver}+",
+                "fastest on NVIDIA GPUs" if cuda_ok(ver) else _cuda_note(ver, cuda),
                 cudart if arch == "x64" else None, ok=cuda_ok(ver))
         add("vulkan", "Vulkan (any GPU)", f"llama-{tag}-bin-win-vulkan-{arch}.zip", "AMD, Intel and NVIDIA GPUs")
         add("rocm", "AMD ROCm", f"llama-{tag}-bin-win-rocm-10.0-{arch}.zip", "recent AMD Radeon GPUs")
@@ -130,6 +138,7 @@ def llama_options(rel: dict | None = None) -> dict:
     elif os_ == "darwin":
         add("metal", "Apple Metal", f"llama-{tag}-bin-macos-{arch}.tar.gz", "Apple Silicon GPU")
 
+    opts.sort(key=lambda o: not o["usable"])     # what can't run here goes to the bottom
     # recommendation: CUDA on NVIDIA, Metal on Mac, Vulkan for other GPUs, else CPU
     rec = None
     for o in opts:

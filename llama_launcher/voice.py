@@ -127,7 +127,7 @@ def whisper_options(rel: dict | None = None) -> dict:
             want = tuple(int(x) for x in ver.split(".")[:2])
             ok = bool(cuda and cuda >= want)
             add(f"cuda-{ver}", f"NVIDIA CUDA {ver.rsplit('.', 1)[0]}", f"whisper-bin-win-cuda-{ver}-{arch}.zip",
-                "Runs on the GPU (large download)" if ok else f"Needs an NVIDIA driver for CUDA {ver[:4]}+", ok)
+                "Runs on the GPU (large download)" if ok else f"Not for this computer (your NVIDIA driver is older than CUDA {ver[:4]})", ok)
         add("blas", "CPU (OpenBLAS)", f"whisper-blas-bin-{arch}.zip", "Faster on the CPU")
         add("cpu", "CPU", f"whisper-bin-{arch}.zip", "Smallest download")
     # macOS: whisper.cpp publishes no ready-made program for it yet
