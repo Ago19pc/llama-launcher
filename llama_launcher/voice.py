@@ -45,7 +45,8 @@ LANGUAGES = {
 }
 
 DEFAULTS = {"whisper_model": "small", "languages": ["en"], "language": "en",
-            "voices": {"en": "af_heart", "it": "if_sara"}, "stt_device": "auto", "mode": "auto"}
+            "voices": {"en": "af_heart", "it": "if_sara"}, "stt_device": "auto", "mode": "auto",
+            "barge_in": True}
 
 
 # ------------------------------------------------------------------- places
@@ -448,7 +449,8 @@ class VoiceRunner:
     def command(self, session: str, language: str | None) -> list[str]:
         import sys
         base = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "llama_launcher"]
-        cmd = [*base, "--voice", "--session", session or "auto", "--mode", settings()["mode"]]
+        cmd = [*base, "--voice", "--session", session or "auto", "--mode", settings()["mode"],
+               "--barge", "on" if settings()["barge_in"] else "off"]
         if language:
             cmd += ["--language", language]
         return cmd
@@ -490,6 +492,8 @@ class VoiceRunner:
                     self.info["reply"] = e.get("text")
                 elif kind == "session":
                     self.info["session"] = {k: e.get(k) for k in ("id", "title", "directory")}
+                elif kind == "barge_in":
+                    self.info["barged"] = self.info.get("barged", 0) + 1
                 elif kind == "mode":
                     self.info["mode"] = e.get("mode")
                 elif kind == "pids":

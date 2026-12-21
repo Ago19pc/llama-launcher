@@ -2047,7 +2047,7 @@ async function openVoicePanel() {
       $("#vp-setup").onclick = e => { e.preventDefault(); openTools(); };
     }
   }
-  if (st.ok) setVoiceMode(st.settings.mode, false);
+  if (st.ok) { setVoiceMode(st.settings.mode, false); $("#vp-barge").checked = st.settings.barge_in; }
   const sc = await api().voice_shortcut();
   if (sc.ok) renderShortcut(sc);
   const r = await api().voice_sessions();
@@ -2120,7 +2120,10 @@ function setVoiceMode(mode, save = true) {
   document.querySelectorAll('input[name="vp-mode"]').forEach(r => { r.checked = r.value === mode; });
   $("#vp-ptt").hidden = $("#vp-keys").hidden = mode !== "ptt";
   $("#vp-hint").hidden = mode === "ptt";
-  $("#vp-hint").textContent = "Speak, then pause: what you said is sent to OpenCode when you stop talking, and the answer is read aloud in short. The microphone is off while it talks.";
+  $("#vp-barge-hint").textContent = mode === "ptt"
+    ? "Press while it reads to stop it; while OpenCode works, say “stop” to stop the agent, or anything else to add to its task."
+    : "Speak while it reads to stop it; say “stop” while OpenCode works to stop the agent, or anything else to add to its task.";
+  $("#vp-hint").textContent = "Speak, then pause: what you said is sent to OpenCode when you stop talking, and the answer is read aloud in short.";
   if (save) api().voice_mode(mode);
 }
 document.querySelectorAll('input[name="vp-mode"]').forEach(r => r.addEventListener("change", e => setVoiceMode(e.target.value)));
@@ -2181,3 +2184,5 @@ document.addEventListener("keydown", e => {
   if (vpMode !== "ptt") setVoiceMode("ptt");
   api().voice_ptt("toggle").then(vpPoll);
 });
+
+$("#vp-barge").addEventListener("change", e => api().voice_barge(e.target.checked));

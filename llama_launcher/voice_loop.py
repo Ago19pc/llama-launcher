@@ -341,16 +341,100 @@ class Mic:
             pass
 
 
-def play(wav_bytes: bytes, stop: threading.Event) -> None:
-    sd = _import_sounddevice()
+def read_wav(wav_bytes: bytes) -> tuple[int, bytes]:
     with wave.open(io.BytesIO(wav_bytes)) as w:
-        rate, pcm = w.getframerate(), w.readframes(w.getnframes())
+        return w.getframerate(), w.readframes(w.getnframes())
+
+
+def play(wav_bytes: bytes, stop: threading.Event, started: list | None = None) -> None:
+    """Play a WAV; stop early when `stop` is set. Appends the start time to `started`."""
+    sd = _import_sounddevice()
+    rate, pcm = read_wav(wav_bytes)
     with sd.RawOutputStream(samplerate=rate, channels=1, dtype="int16") as out:
-        chunk = rate // 10 * 2
+        if started is not None:
+            started.append(time.time() + out.latency)
+        chunk = rate // 20 * 2
         for i in range(0, len(pcm), chunk):
             if stop.is_set():
                 break
             out.write(pcm[i:i + chunk])
+
+
+class BargeIn:
+    """Notices the user talking over the answer, without being fooled by our own voice.
+
+    With speakers the microphone also hears Kokoro. We know what is playing, so in the first
+    0.8 s of every answer we measure how late the echo arrives (comparing the two loudness
+    curves) and how much of it comes back. After that, only sound clearly louder than the
+    expected echo counts: 210 ms of it, out of the last 300 ms.
+    """
+
+    WARMUP = 0.8
+
+    def __init__(self):
+        self.coupling: float | None = None     # mic level / playback level of our own voice
+        self.lag = 3                            # echo delay, in 30 ms frames
+
+    def arm(self, wav: bytes, start: float) -> None:
+        rate, pcm = read_wav(wav)
+        n = rate * FRAME_MS // 1000 * 2
+        self.env = [rms(pcm[i:i + n]) for i in range(0, len(pcm), n)]
+        self.start = start
+        self.seen: list[tuple[int, float]] = []
+        self.ratios: list[float] = []
+        self.hits: list[bool] = []
+        self.recent: list[bytes] = []
+        self.ready = False
+
+    def _env(self, i: int) -> float:
+        return self.env[i] if 0 <= i < len(self.env) else 0.0
+
+    def _calibrate(self) -> None:
+        best, best_lag = -1.0, self.lag
+        for lag in range(0, 12):
+            pairs = [(e, self._env(i - lag)) for i, e in self.seen]
+            num = sum(e * r for e, r in pairs)
+            den = math.sqrt(sum(e * e for e, _ in pairs) * sum(r * r for _, r in pairs)) or 1.0
+            if num / den > best:
+                best, best_lag = num / den, lag
+        self.lag = best_lag
+        ratios = sorted(e / self._env(i - self.lag) for i, e in self.seen if self._env(i - self.lag) > 800)
+        if len(ratios) >= 6:
+            self.coupling = ratios[len(ratios) // 2]
+            self.ratios = ratios[-40:]
+        self.ready = self.coupling is not None
+
+    def feed(self, frame: bytes, now: float, floor: float) -> bool:
+        e = rms(frame)
+        i = int((now - self.start) / (FRAME_MS / 1000))
+        self.recent = (self.recent + [frame])[-20:]
+        if now - self.start < self.WARMUP:
+            self.seen.append((i, e))
+            return False
+        if not self.ready:
+            self._calibrate()
+            if not self.ready:
+                return False
+        j = i - self.lag
+        ref = max(self._env(j - 1), self._env(j), self._env(j + 1))
+        talking = e > 2.0 * self.coupling * ref + max(floor * 3, 400)
+        self.hits = (self.hits + [talking])[-10:]
+        if ref > 800 and not talking:                       # keep following the volume
+            self.ratios = (self.ratios + [e / ref])[-40:]
+            self.coupling = sorted(self.ratios)[len(self.ratios) // 2]
+        return sum(self.hits) >= 7
+
+
+STOP_WORDS = {
+    "en": {"stop", "stop it", "cancel", "abort", "never mind", "nevermind", "stop stop", "wait stop"},
+    "it": {"stop", "fermati", "ferma", "basta", "annulla", "lascia stare", "fermo", "stop stop", "aspetta fermati"},
+}
+
+
+def is_stop(text: str, lang: str) -> bool:
+    t = re.sub(r"[^\w\s]", " ", text.lower())
+    t = " ".join(t.split())
+    return t in STOP_WORDS.get(lang, set()) | STOP_WORDS["en"]
 
 
 # ------------------------------------------------------------------ the loop
@@ -370,6 +454,9 @@ class Voice:
         self.hush = threading.Event()       # stops the current reply being read aloud
         self.ptt_on = threading.Event()     # push-to-talk button is down
         self.mode = args.mode
+        self.barge = args.barge == "on"     # talk over the answer / while OpenCode works
+        self.barger = BargeIn()
+        self.floor = 150.0                  # room noise, from the endpointer
         self.procs = []
         self.state = ""
 
@@ -377,23 +464,57 @@ class Voice:
         self.state = state
         emit(event="state", state=state, **kw)
 
-    def say(self, text: str, mic: Mic | None):
+    def say(self, text: str, mic: Mic | None) -> list[bytes] | None:
+        """Read text aloud. With barge-in on, returns what the user said over it (to continue)."""
         if not text:
-            return
+            return None
         self.set_state("speaking", text=text)
         wav = self.v.speak(self.kurl, text, self.voice_name, self.kokoro_lang)
-        if mic:
-            mic.muted.set()                  # don't hear ourselves
         self.hush.clear()
         emit(event="spoken", seconds=round((len(wav) - 44) / 48000, 2))
+        if self.args.mute and mic is None:
+            return None
+        listen = mic is not None and self.barge and self.mode == "auto"
+        if mic and not listen:
+            mic.muted.set()                  # don't hear ourselves
+        if mic:
+            mic.drain()
+        started: list = []
+        player = threading.Thread(target=lambda: None if self.args.mute else play(wav, self.hush, started), daemon=True)
+        player.start()
+        seed = None
         try:
-            if not self.args.mute:
-                play(wav, self.hush)
+            while player.is_alive() or (self.args.mute and not seed and self._mute_until(wav, started)):
+                if not listen:
+                    player.join(0.1)
+                    continue
+                try:
+                    frame = mic.q.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if not started:
+                    started.append(time.time())
+                if not hasattr(self.barger, "env") or self.barger.start != started[0]:
+                    self.barger.arm(wav, started[0])
+                if self.barger.feed(frame, time.time(), self.floor):
+                    self.hush.set()
+                    seed = list(self.barger.recent)
+                    emit(event="barge_in", coupling=round(self.barger.coupling or 0, 4))
+                    break
+            player.join(2)
         finally:
             if mic:
-                time.sleep(0.25)             # room echo
-                mic.drain()
+                if not seed:
+                    time.sleep(0.25)         # room echo
+                    mic.drain()
                 mic.muted.clear()
+        return seed
+
+    def _mute_until(self, wav: bytes, started: list) -> bool:
+        """--mute tests: pretend the answer is playing for as long as it lasts."""
+        if not started:
+            started.append(time.time())
+        return time.time() - started[0] < (len(wav) - 44) / 48000
 
     def start_engines(self):
         self.set_state("starting")
@@ -403,7 +524,33 @@ class Voice:
         self.procs.append(wp)
         emit(event="pids", whisper=wp.pid, kokoro=kp.pid)
 
-    def ask_opencode(self, text: str) -> str:
+    def _listen_working(self, mic: Mic | None, ep: "Endpointer", rec: list, seconds: float) -> bytes | None:
+        """While OpenCode works: collect what the user says (endpointing, or the PTT button)."""
+        end = time.time() + seconds
+        while time.time() < end and not self.stop.is_set():
+            if mic is None:
+                time.sleep(max(0.0, end - time.time()))
+                return None
+            try:
+                frame = mic.q.get(timeout=0.1)
+            except queue.Empty:
+                frame = None
+            if self.mode == "ptt":
+                if self.ptt_on.is_set() and frame is not None:
+                    rec.append(frame)
+                elif not self.ptt_on.is_set() and rec:
+                    pcm = b"".join(rec)
+                    rec.clear()
+                    if len(pcm) >= FRAME * 2 * 20:
+                        return pcm
+                continue
+            if frame is not None and self.barge:
+                pcm = ep.feed(frame)
+                if pcm is not None:
+                    return pcm
+        return None
+
+    def ask_opencode(self, text: str, mic: Mic | None = None) -> str:
         info = service_info()
         if not info:
             raise RuntimeError("OpenCode's service isn't running: start OpenCode first")
@@ -413,36 +560,63 @@ class Voice:
         since = time.time() * 1000
         oc.send(sess["id"], text)
         self.set_state("working", session=sess["title"])
-        started, told, t0 = False, False, time.time()
+        started, told, stopped, t0 = False, False, False, time.time()
+        ep, rec = Endpointer(), []
+        ep.floor = self.floor
         while not self.stop.is_set():
-            time.sleep(0.7)
+            pcm = self._listen_working(mic, ep, rec, 0.7)
+            if pcm is not None:
+                said = self.v.transcribe(self.wurl, to_wav(pcm))
+                if is_stop(said, self.lang):
+                    emit(event="heard", text=said, action="interrupt")
+                    oc.interrupt(sess["id"])
+                    stopped = True
+                elif worth_sending(said):
+                    emit(event="heard", text=said, action="steer")
+                    oc.send(sess["id"], said)         # OpenCode adds it to the work in progress
+                else:
+                    emit(event="ignored", text=said)
+                if mic:
+                    mic.drain()
+                self.set_state("working", session=sess["title"])
             if oc.running(sess["id"]):
                 started = True
                 if not told and oc.waiting_for_user(sess["id"]):
                     told = True
+                    if mic:
+                        mic.muted.set()
                     self.say(self.say_txt["permission"], None)
+                    if mic:
+                        mic.drain()
+                        mic.muted.clear()
                     self.set_state("working", session=sess["title"])
                 continue
-            if started or time.time() - t0 > 8:
+            if started or stopped or time.time() - t0 > 8:
                 break
         if self.stop.is_set():
             return ""
+        if stopped:
+            return self.say_txt["stopped"]
         reply, outcome = oc.reply_after(sess["id"], since)
         emit(event="reply", text=reply, outcome=outcome)
         if outcome == "failed" and not reply:
             return self.say_txt["failed"]
         return spoken(reply) or self.say_txt["done"]
 
-    def handle(self, pcm: bytes, mic: Mic | None):
+    def handle(self, pcm: bytes, mic: Mic | None) -> list[bytes] | None:
+        """One turn. Returns what the user started saying over the answer, if anything."""
         self.set_state("transcribing")
         text = self.v.transcribe(self.wurl, to_wav(pcm))
+        if mic:
+            mic.drain()
         if not worth_sending(text):
             emit(event="ignored", text=text)
-            return
+            return None
         emit(event="heard", text=text)
-        answer = self.ask_opencode(text)
+        answer = self.ask_opencode(text, mic)
         if answer and not self.stop.is_set():
-            self.say(answer, mic)
+            return self.say(answer, mic)
+        return None
 
     # push-to-talk: "down"/"up" (hold) or "toggle" (press once to start, again to send)
     def ptt(self, action: str) -> None:
@@ -451,7 +625,7 @@ class Voice:
         if action == "down":
             if self.state == "speaking":
                 self.hush.set()                  # talking over the answer stops it
-            elif self.state not in ("listening", "speaking"):
+            elif self.state not in ("listening", "speaking", "working"):
                 emit(event="busy", state=self.state)
                 return
             self.ptt_on.set()
@@ -465,19 +639,24 @@ class Voice:
             self.ptt_on.clear()
             emit(event="mode", mode=mode)
 
-    def _turn(self, pcm: bytes, mic: Mic) -> None:
-        mic.muted.set()                          # one turn at a time
+    def _turn(self, pcm: bytes, mic: Mic) -> list[bytes] | None:
+        seed = None
         try:
-            self.handle(pcm, mic)
+            seed = self.handle(pcm, mic)
         except Exception as e:
             emit(event="error", message=str(e))
         finally:
-            mic.drain()
             mic.muted.clear()
+            if not seed:
+                mic.drain()
+        if seed:
+            self.set_state("listening")
+            return seed
         if not self.stop.is_set():
             self.set_state("listening")
             if self.ptt_on.is_set():             # pressed again while it was speaking
                 emit(event="state", state="recording")
+        return None
 
     def run_mic(self):
         mic = Mic(self.args.device)
@@ -515,9 +694,12 @@ class Voice:
                 if frame is None:
                     continue
                 pcm = ep.feed(frame)
+                self.floor = ep.floor
                 if pcm is not None:
-                    self._turn(pcm, mic)
+                    seed = self._turn(pcm, mic)
                     ep.reset()
+                    if seed:                     # the user talked over the answer: keep listening to it
+                        ep.talking, ep.buf, ep.quiet = True, list(seed), 0
         finally:
             mic.close()
 
@@ -551,6 +733,7 @@ def main(argv=None) -> int:
     p.add_argument("--session", default="auto")
     p.add_argument("--language")
     p.add_argument("--device", default=None)
+    p.add_argument("--barge", choices=["on", "off"], default="on", help="talk over the answer to stop it")
     p.add_argument("--mode", choices=["auto", "ptt"], default="auto", help="auto: always listening; ptt: push to talk")
     p.add_argument("--from-wav", help="test: use this WAV instead of the microphone")
     p.add_argument("--no-opencode", action="store_true", help="test: answer by reading back what was heard")
@@ -562,7 +745,7 @@ def main(argv=None) -> int:
         sys.stdin = os.fdopen(0, "r", encoding="utf-8")
     v = Voice(a)
     if a.no_opencode:
-        v.ask_opencode = lambda text: text                            # type: ignore[method-assign]
+        v.ask_opencode = lambda text, mic=None: text                  # type: ignore[method-assign]
 
     def watch_stdin():
         for line in sys.stdin:
@@ -575,6 +758,9 @@ def main(argv=None) -> int:
                 v.ptt(cmd[4:])
             elif cmd.startswith("mode "):
                 v.set_mode(cmd[5:])
+            elif cmd.startswith("barge "):
+                v.barge = cmd[6:] == "on"
+                emit(event="barge", on=v.barge)
         v.stop.set()
         v.hush.set()
 

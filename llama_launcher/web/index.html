@@ -357,6 +357,8 @@
     <label><input type="radio" name="vp-mode" value="auto"> Always listening</label>
     <label><input type="radio" name="vp-mode" value="ptt"> Push to talk</label>
   </div>
+  <label class="vp-check"><input type="checkbox" id="vp-barge"> Talk over it to interrupt
+    <span class="muted small" id="vp-barge-hint">Speak while it reads to stop it; say “stop” while OpenCode works to stop the agent, or anything else to add to its task.</span></label>
   <button type="button" class="vp-ptt" id="vp-ptt" hidden>Hold to talk</button>
   <div class="vp-keys muted small" id="vp-keys" hidden>
     <span>Or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> to start, and again to send.
@@ -372,7 +374,7 @@
   </div>
   <p class="field-warn" id="vp-error" hidden></p>
   <p class="muted small" id="vp-hint">Speak, then pause: what you said is sent to OpenCode when you stop talking,
-    and the answer is read aloud in short. The microphone is off while it talks.</p>
+    and the answer is read aloud in short.</p>
   <div class="dialog-actions">
     <button class="btn ghost small" id="vp-hush" hidden>Stop talking</button>
     <div class="spacer"></div>

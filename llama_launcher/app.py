@@ -522,6 +522,11 @@ class Api:
         self._voice.send(f"mode {mode}")
         return _ok(mode=mode)
 
+    def voice_barge(self, on):
+        voice.save_settings({"barge_in": bool(on)})
+        self._voice.send("barge " + ("on" if on else "off"))
+        return _ok(on=bool(on))
+
     def voice_shortcut(self):
         """The command a system keyboard shortcut should run, and whether GNOME can be set up for it."""
         import shutil
