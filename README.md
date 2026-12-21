@@ -122,10 +122,11 @@ Llama Launcher to your app menu, so you can start it like any other app.
 4. Pick a model, press **▶ Start**, and chat in the **Chat** tab or press **OpenCode**. When you open OpenCode
    you choose **🖥 App** or **⌨ Terminal**.
 
-## Recommended setup: Gemma 4 12B with token prediction and vision (8 GB VRAM)
+## Recommended setup for low-VRAM GPUs: Gemma 4 12B with token prediction and vision
 
-This is what the author runs every day on a laptop **RTX 4070 with 8 GB of VRAM**: around **36–39
-tokens/s**, with image understanding and a 64k context.
+I suggest this configuration for systems with little video memory (8 GB of VRAM). It keeps the whole model on
+the GPU and moves everything else (the context and the vision projector) to system RAM, so it fits in 8 GB and
+still answers fast, with image understanding and a long context.
 
 **Download** (all three files are in one repo): in **⬇ Download from Hugging Face**, search
 `unsloth/gemma-4-12b-it-qat-GGUF` and pick:
@@ -136,24 +137,27 @@ tokens/s**, with image understanding and a 64k context.
 | `mmproj-F16.gguf` (Vision projector) | lets Gemma see images you attach in Chat | 175 MB |
 | `MTP/mtp-gemma-4-12B-it-Q8_0.gguf` (Assistant) | small helper that predicts the next tokens, so answers come out faster | 465 MB |
 
-The app links all three together automatically. (The author's assistant file is the same Q8_0 MTP head from `Janvitos/gemma-4-12B-it-qat-assistant-MTP-Q8_0-GGUF`; either one works.) **Settings**: select the model and set these, then
-**＋ Save configuration** so it's one click next time:
+The app links all three together automatically. (The same Q8_0 MTP head is also in
+`Janvitos/gemma-4-12B-it-qat-assistant-MTP-Q8_0-GGUF`; either one works.) **Settings**: select the model and set
+these, then **＋ Save configuration** so it's one click next time:
 
 | Setting | Value | Why |
 |---|---|---|
 | Assistant (speculative decoding) | **on**, type `draft-mtp`, draft tokens **4**, min prob **0.75** | Gemma's MTP head guesses tokens ahead; about 70% are accepted, which gives a big speed-up |
-| Vision | **on**, projector on GPU | image input in Chat (turn the projector to CPU if you run out of memory) |
-| Context size | **65536** | long chats and coding sessions |
-| GPU layers | **all** | auto-fit is cautious when an assistant model is loaded and keeps layers on the CPU (about 25% slower). It's right at the limit of 8 GB: if the server stops with `CUDA error: out of memory`, put the projector on CPU or go back to **auto** |
-| Keep KV cache in RAM | **on** | the 64k context lives in system RAM, so the whole model fits in 8 GB |
+| Vision | **on**, projector **on CPU** (Run projector on GPU: off) | image input in Chat without taking VRAM away from the model; long OpenCode prompts can run out of GPU memory with the projector on the GPU |
+| Keep KV cache in RAM | **on** | the context lives in system RAM instead of VRAM, so the whole model fits on the GPU |
+| Context size | **65536 or more** | because the context is in RAM, it costs RAM, not VRAM: I usually set it bigger (128K) for long chats and coding sessions. With q8_0 cache, 64K takes about 0.8 GB of RAM and 128K about 1.4 GB |
+| GPU layers | **all** | auto-fit is cautious when an assistant model is loaded and keeps layers on the CPU (about 25% slower). If the server stops with `CUDA error: out of memory`, go back to **auto** |
 | KV cache K / V | **q8_0 / q8_0** | halves the memory of the context with no visible quality loss |
 | Flash attention | **on** | |
 | Sampling | temp **1.0**, top-p **0.95**, top-k **64** | Google's recommended values for Gemma |
 | Port / alias | **8080** / `gemma` | what OpenCode connects to |
 
-With everything on, VRAM use is about **7.4–7.8 of 8 GB**. On a card with less memory, pick a smaller
-quantization, leave GPU layers on **auto**, or turn vision off when you don't need it. With more memory
-(12 GB+), you can turn off "Keep KV cache in RAM" for faster long prompts.
+With these settings the GPU holds about **7.4 of 8 GB** and the rest goes to RAM: check the **Memory** bars
+before pressing Start, they show both. On a card with less memory, pick a smaller quantization, leave GPU
+layers on **auto**, or turn vision off when you don't need it. With more VRAM (12 GB+), you can turn off "Keep
+KV cache in RAM" and put the projector back on the GPU for faster long prompts. The voice engines (whisper.cpp
+and Kokoro) run on the CPU and take no VRAM.
 
 ## Config files
 
