@@ -73,7 +73,7 @@ def main() -> None:
         app = DIST / "Llama Launcher.app"
         out = RELEASE / f"LlamaLauncher-{v}-macos-{arch()}.zip"
         out.unlink(missing_ok=True)
-        subprocess.run(["ditto", "-c", "-k", "--sequential-rsrc", "--keepParent", str(app), str(out)], check=True)
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(out)], check=True)
     elif kind == "appimage":
         pyinstaller("appimage", "llama-launcher", [
             "--onedir", "--hidden-import", "webview.platforms.qt",
