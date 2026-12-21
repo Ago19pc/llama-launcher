@@ -11,6 +11,9 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -21,17 +24,79 @@ UA = {"User-Agent": "llama-launcher", "Accept": "application/vnd.github+json"}
 EXE = ".exe" if os.name == "nt" else ""
 
 
+GH_TTL = 15 * 60          # reuse a GitHub answer this long without asking again
+_gh_lock = threading.Lock()
+
+
+def _gh_cache_file() -> Path:
+    from . import config
+    return config.data_dir() / "cache" / "github.json"
+
+
+def _gh_cache() -> dict:
+    try:
+        return json.loads(_gh_cache_file().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _gh_save(cache: dict) -> None:
+    f = _gh_cache_file()
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache))
+        tmp.replace(f)
+    except OSError:
+        pass
+
+
 def _gh(path: str):
-    req = urllib.request.Request(f"https://api.github.com/{path}", headers=UA)
+    """GET from GitHub's API, gently: without signing in GitHub allows 60 requests an hour.
+
+    Answers are cached on disk. For 15 minutes they are reused as they are; after that GitHub
+    is asked "has it changed?" (ETag), and a "no" doesn't count against the limit. If the limit
+    is reached anyway, the last answer is used.
+    """
+    with _gh_lock:
+        cache = _gh_cache()
+    hit = cache.get(path)
+    if hit and time.time() - hit.get("time", 0) < GH_TTL:
+        return hit["data"]
+    headers = dict(UA, Accept="application/vnd.github+json")
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if hit and hit.get("etag"):
+        headers["If-None-Match"] = hit["etag"]
+    req = urllib.request.Request(f"https://api.github.com/{path}", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
-            return json.loads(r.read())
+            data = json.loads(r.read())
+            etag = r.headers.get("ETag")
     except urllib.error.HTTPError as e:
-        if e.code == 403:
-            raise RuntimeError("GitHub's rate limit was reached. Try again in a few minutes.") from e
-        raise RuntimeError(f"GitHub answered {e.code}") from e
+        if e.code == 304 and hit:
+            data, etag = hit["data"], hit.get("etag")
+        elif e.code in (403, 429) and e.headers.get("X-RateLimit-Remaining") == "0":
+            if hit:
+                return hit["data"]                   # stale but fine for a while
+            reset = e.headers.get("X-RateLimit-Reset")
+            when = time.strftime("%H:%M", time.localtime(int(reset))) if reset and reset.isdigit() else None
+            raise RuntimeError("GitHub limits how often it can be asked without signing in (60 times an hour)"
+                               + (f". Try again after {when}." if when else ". Try again later.")) from None
+        else:
+            if hit:
+                return hit["data"]
+            raise RuntimeError(f"GitHub answered {e.code}") from None
     except urllib.error.URLError as e:
-        raise RuntimeError(f"Can't reach GitHub: {e.reason}") from e
+        if hit:
+            return hit["data"]
+        raise RuntimeError(f"Can't reach GitHub: {e.reason}") from None
+    with _gh_lock:
+        cache = _gh_cache()
+        cache[path] = {"time": time.time(), "etag": etag, "data": data}
+        _gh_save(cache)
+    return data
 
 
 # ------------------------------------------------------------------ hardware

@@ -9,4 +9,5 @@ dist/
 /engines/
 /voice/
 /control.json
+/cache/
 /llama_launcher/_build.json
