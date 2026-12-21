@@ -58,6 +58,12 @@ def pyinstaller(kind: str, name: str, extra: list[str]) -> None:
         build_file.unlink(missing_ok=True)
 
 
+def _portaudio() -> str | None:
+    import glob
+    hits = sorted(glob.glob("/usr/lib/*-linux-gnu/libportaudio.so.2*") + glob.glob("/usr/lib64/libportaudio.so.2*"))
+    return hits[0] if hits else None
+
+
 def main() -> None:
     kind = sys.argv[1] if len(sys.argv) > 1 else ""
     v = version()
@@ -77,6 +83,8 @@ def main() -> None:
     elif kind == "appimage":
         pyinstaller("appimage", "llama-launcher", [
             "--onedir", "--hidden-import", "webview.platforms.qt",
+            # voice mode: PortAudio isn't in sounddevice's Linux wheel, so bring the system's
+            *(["--add-binary", f"{pa}{os.pathsep}."] if (pa := _portaudio()) else []),
             "--exclude-module", "gi", "--exclude-module", "PyQt5", "--exclude-module", "PySide6"])
         out = DIST / "llama-launcher"
     else:

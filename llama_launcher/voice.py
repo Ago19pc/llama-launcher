@@ -431,3 +431,107 @@ def remove_old(kind: str, keep: Path) -> None:
         if d.is_dir() and d != keep:
             shutil.rmtree(d, ignore_errors=True)
 
+
+
+# ------------------------------------------------------------- voice mode
+
+class VoiceRunner:
+    """Runs voice mode (voice_loop.py) as a child process and keeps what it reports."""
+
+    def __init__(self):
+        import threading
+        self.proc: subprocess.Popen | None = None
+        self.lock = threading.Lock()
+        self.events: list[dict] = []
+        self.info: dict = {}
+
+    def command(self, session: str, language: str | None) -> list[str]:
+        import sys
+        base = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "llama_launcher"]
+        cmd = [*base, "--voice", "--session", session or "auto"]
+        if language:
+            cmd += ["--language", language]
+        return cmd
+
+    def start(self, session: str = "auto", language: str | None = None) -> None:
+        import threading
+        if self.running():
+            return
+        if not state()["ready"]:
+            raise RuntimeError("Set up voice first in 🧰 Tools → Voice")
+        kw = {}
+        if os.name == "nt":
+            kw["creationflags"] = 0x08000000
+        self.events, self.info = [], {"state": "starting", "session": None, "heard": None, "reply": None,
+                                      "said": None, "error": None, "pids": {}}
+        self.proc = subprocess.Popen(self.command(session, language), stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                     encoding="utf-8", errors="replace", bufsize=1, **kw)
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+        threading.Thread(target=self._read_err, args=(self.proc,), daemon=True).start()
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        import json
+        for line in proc.stdout:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            with self.lock:
+                self.events = (self.events + [e])[-60:]
+                kind = e.get("event")
+                if kind == "state":
+                    self.info["state"] = e["state"]
+                    if e["state"] == "speaking":
+                        self.info["said"] = e.get("text")
+                elif kind == "heard":
+                    self.info["heard"], self.info["reply"] = e["text"], None
+                elif kind == "reply":
+                    self.info["reply"] = e.get("text")
+                elif kind == "session":
+                    self.info["session"] = {k: e.get(k) for k in ("id", "title", "directory")}
+                elif kind == "pids":
+                    self.info["pids"] = {"whisper": e.get("whisper"), "kokoro": e.get("kokoro")}
+                elif kind == "error":
+                    self.info["error"] = e.get("message")
+        proc.wait()
+        with self.lock:
+            if self.info.get("state") != "stopped" and not self.info.get("error"):
+                self.info["error"] = f"Voice mode stopped unexpectedly (exit code {proc.returncode})"
+            self.info["state"] = "stopped"
+
+    def _read_err(self, proc: subprocess.Popen) -> None:
+        tail = []
+        for line in proc.stderr:
+            tail = (tail + [line.rstrip()])[-20:]
+        self.info["stderr"] = "\n".join(tail)
+
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def send(self, cmd: str) -> None:
+        if self.running():
+            try:
+                self.proc.stdin.write(cmd + "\n")
+                self.proc.stdin.flush()
+            except OSError:
+                pass
+
+    def stop(self) -> None:
+        if not self.running():
+            return
+        self.send("stop")
+        try:
+            self.proc.wait(8)
+        except subprocess.TimeoutExpired:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+    def status(self) -> dict:
+        with self.lock:
+            out = {**self.info, "running": self.running()}
+            out["recent"] = [e for e in self.events if e.get("event") in ("heard", "reply", "ignored", "error")][-8:]
+        return out

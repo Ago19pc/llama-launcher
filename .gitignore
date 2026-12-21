@@ -7,4 +7,5 @@ __pycache__/
 build/
 dist/
 /engines/
+/voice/
 /llama_launcher/_build.json

@@ -26,6 +26,7 @@
     </nav>
     <div class="mini-stats" id="mini-stats" title="Open the monitor"></div>
     <div class="topbar-actions">
+      <button class="icon-btn" id="btn-voice" title="Voice: talk to OpenCode">🎙</button>
       <button class="icon-btn" id="btn-tools" title="Tools: install or update llama.cpp and OpenCode">🧰</button>
       <button class="icon-btn" id="btn-reload" title="Reload models and configurations">⟳</button>
       <button class="icon-btn" id="btn-models-folder" title="Open models folder">📁</button>
@@ -342,6 +343,30 @@
 </div>
 
 <!-- ============================================================ dialogs -->
+<aside class="voice-panel" id="voice-panel" hidden aria-label="Voice">
+  <div class="vp-head">
+    <b>🎙 Voice</b><span class="vp-state" id="vp-state" data-state="stopped">Off</span>
+    <div class="spacer"></div>
+    <button class="icon-btn small" id="vp-close" title="Hide (voice keeps running)">✕</button>
+  </div>
+  <label class="vp-field">Talk to
+    <select id="vp-session"><option value="auto">The OpenCode session I looked at last</option></select></label>
+  <label class="vp-field" id="vp-lang-row" hidden>I speak
+    <select id="vp-lang"></select></label>
+  <div class="vp-talk" id="vp-talk" hidden>
+    <div class="vp-line"><span class="vp-who">You</span><span id="vp-heard" class="muted">–</span></div>
+    <div class="vp-line"><span class="vp-who">OpenCode</span><span id="vp-said" class="muted">–</span></div>
+  </div>
+  <p class="field-warn" id="vp-error" hidden></p>
+  <p class="muted small" id="vp-hint">Speak, then pause: what you said is sent to OpenCode when you stop talking,
+    and the answer is read aloud in short. The microphone is off while it talks.</p>
+  <div class="dialog-actions">
+    <button class="btn ghost small" id="vp-hush" hidden>Stop talking</button>
+    <div class="spacer"></div>
+    <button class="btn primary" id="vp-toggle">Start voice</button>
+  </div>
+</aside>
+
 <dialog id="dlg-model" class="dialog">
   <form method="dialog" id="form-model" autocomplete="off">
     <h3 id="dlg-model-title">Add model</h3>

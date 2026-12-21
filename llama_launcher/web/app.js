@@ -2026,3 +2026,78 @@ $("#btn-v-test").addEventListener("click", async () => {
   out.title = `Said: ${r.said}`;
   try { await new Audio(r.wav).play(); } catch (e) { /* no audio output */ }
 });
+
+
+/* ================================================================ voice mode */
+const VP_STATES = { stopped: "Off", starting: "Starting…", listening: "Listening", transcribing: "Writing it down…",
+  working: "OpenCode is working", speaking: "Speaking", error: "Error" };
+let vpTimer = null, vpRunning = false;
+
+async function openVoicePanel() {
+  const p = $("#voice-panel");
+  p.hidden = false;
+  const st = await api().voice_state();
+  if (st.ok) {
+    const langs = st.settings.languages;
+    $("#vp-lang-row").hidden = langs.length < 2;
+    $("#vp-lang").innerHTML = langs.map(l => `<option value="${l}" ${l === st.settings.language ? "selected" : ""}>${esc(st.languages[l].name)}</option>`).join("");
+    if (!st.ready && !vpRunning) {
+      $("#vp-error").hidden = false;
+      $("#vp-error").innerHTML = `Voice isn't set up yet. <a href="#" id="vp-setup">Open 🧰 Tools → Voice</a>`;
+      $("#vp-setup").onclick = e => { e.preventDefault(); openTools(); };
+    }
+  }
+  const r = await api().voice_sessions();
+  const sel = $("#vp-session"), keep = sel.value;
+  sel.innerHTML = `<option value="auto">The OpenCode session I looked at last</option>` + (r.ok ? r.sessions.map(x =>
+    `<option value="${esc(x.id)}">${esc(x.title)} · ${esc(x.directory.split(/[\\/]/).pop() || x.directory)}</option>`).join("") : "");
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : "auto";
+  if (r.ok && r.note) $("#vp-hint").textContent = r.note;
+  vpPoll();
+}
+
+function renderVoicePanel(v) {
+  vpRunning = v.running;
+  const state = v.running ? (v.state || "starting") : (v.error ? "error" : "stopped");
+  $("#vp-state").dataset.state = state;
+  $("#vp-state").textContent = VP_STATES[state] || state;
+  if (v.running && v.session && state === "working") $("#vp-state").textContent = `Working in “${v.session.title}”`;
+  const btn = $("#btn-voice");
+  btn.classList.toggle("on", v.running);
+  btn.dataset.state = state;
+  btn.title = v.running ? `Voice: ${VP_STATES[state] || state}` : "Voice: talk to OpenCode";
+  $("#vp-toggle").textContent = v.running ? "Stop voice" : "Start voice";
+  $("#vp-toggle").classList.toggle("primary", !v.running);
+  $("#vp-hush").hidden = state !== "speaking";
+  $("#vp-session").disabled = $("#vp-lang").disabled = v.running;
+  $("#vp-talk").hidden = !(v.heard || v.said);
+  $("#vp-heard").textContent = v.heard || "–";
+  $("#vp-said").textContent = v.said || "–";
+  if (v.error) { $("#vp-error").hidden = false; $("#vp-error").textContent = "⚠ " + v.error; }
+  else if (v.running) $("#vp-error").hidden = true;
+}
+
+async function vpPoll() {
+  clearTimeout(vpTimer);
+  const v = await api().voice_status();
+  if (v.ok) renderVoicePanel(v);
+  if (vpRunning || !$("#voice-panel").hidden) vpTimer = setTimeout(vpPoll, vpRunning ? 500 : 2000);
+}
+
+$("#btn-voice").addEventListener("click", () => {
+  const p = $("#voice-panel");
+  if (p.hidden) openVoicePanel(); else p.hidden = true;
+});
+$("#vp-close").addEventListener("click", () => { $("#voice-panel").hidden = true; });
+$("#vp-hush").addEventListener("click", () => api().voice_hush());
+$("#vp-toggle").addEventListener("click", async () => {
+  const btn = $("#vp-toggle");
+  btn.disabled = true;
+  $("#vp-error").hidden = true;
+  const r = vpRunning ? await api().voice_stop()
+    : await api().voice_start($("#vp-session").value, $("#vp-lang-row").hidden ? null : $("#vp-lang").value);
+  btn.disabled = false;
+  if (!r.ok) { $("#vp-error").hidden = false; $("#vp-error").textContent = "⚠ " + r.error; return; }
+  renderVoicePanel(r);
+  vpPoll();
+});

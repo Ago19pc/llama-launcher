@@ -53,6 +53,7 @@ class Api:
         self._manager.on_line = self._monitor.tokens.feed
         self._downloads = hf.DownloadManager(on_complete=self._download_finished)
         self._chat = chat.ChatManager()
+        self._voice = voice.VoiceRunner()
 
     def _server_info(self):
         st = self._manager.status()
@@ -478,6 +479,38 @@ class Api:
         except Exception as e:
             return _err(e)
 
+    def voice_sessions(self):
+        """OpenCode sessions to talk to, most recently looked at first."""
+        from .voice_loop import OpenCode, service_info
+        try:
+            info = service_info()
+            if not info:
+                return _ok(sessions=[], note="OpenCode's service isn't running: open OpenCode once")
+            return _ok(sessions=OpenCode(info).sessions())
+        except Exception as e:
+            return _err(e)
+
+    def voice_start(self, session="auto", language=None):
+        try:
+            self._voice.start(session, language)
+            return _ok(**self._voice.status())
+        except Exception as e:
+            return _err(e)
+
+    def voice_stop(self):
+        try:
+            self._voice.stop()
+            return _ok(**self._voice.status())
+        except Exception as e:
+            return _err(e)
+
+    def voice_hush(self):
+        self._voice.send("hush")
+        return _ok()
+
+    def voice_status(self):
+        return _ok(**self._voice.status())
+
     def voice_test(self, language="en"):
         """Kokoro says a sentence and Whisper writes it back; returns the audio to play."""
         try:
@@ -757,6 +790,7 @@ def main():
     api._window = window
 
     def on_closing():
+        api._voice.stop()
         api._manager.stop()
 
     window.events.closing += on_closing

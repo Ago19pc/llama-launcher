@@ -17,7 +17,7 @@ find "$LIB" -name __pycache__ -prune -exec rm -rf {} +
 echo "{\"kind\": \"deb\", \"version\": \"$VERSION\"}" > "$LIB/llama_launcher/_build.json"
 # pywebview and its small pure-Python helpers
 python3 -m pip install -q --no-compile --no-deps --target "$LIB/vendor" \
-    pywebview==6.2.1 proxy_tools==0.1.0 bottle==0.13.4 typing_extensions==4.15.0
+    pywebview==6.2.1 proxy_tools==0.1.0 bottle==0.13.4 typing_extensions==4.15.0 sounddevice==0.5.6
 rm -rf "$LIB"/vendor/*.dist-info/RECORD "$LIB/vendor/bin"
 
 cat > "$PKG/usr/bin/llama-launcher" <<'RUN'
@@ -41,7 +41,7 @@ Architecture: all
 Maintainer: Ago19pc <https://github.com/Ago19pc/llama-launcher>
 Installed-Size: $SIZE
 Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 | gir1.2-webkit2-4.0
-Recommends: python3-psutil
+Recommends: python3-psutil, python3-cffi, libportaudio2
 Section: devel
 Priority: optional
 Homepage: https://github.com/Ago19pc/llama-launcher

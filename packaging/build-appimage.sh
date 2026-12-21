@@ -14,7 +14,7 @@ if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null; then
         libgl1 libegl1 libopengl0 libglib2.0-0 libfontconfig1 libfreetype6 libdbus-1-3 libnss3 libnspr4 \
         libxkbcommon0 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxi6 libxshmfence1 \
         libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
-        libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxkbfile1 libasound2 libwayland-client0 \
+        libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxkbfile1 libasound2 libportaudio2 libwayland-client0 \
         libwayland-cursor0 libwayland-egl1 libdrm2 libgbm1 libxrender1 libx11-xcb1
 fi
 VERSION=$(python3 -c "exec(open('llama_launcher/__init__.py').read()); print(__version__)")

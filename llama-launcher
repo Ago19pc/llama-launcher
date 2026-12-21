@@ -7,7 +7,9 @@ if [ ! -x "$VENV/bin/python" ]; then
     echo "Setting up Llama Launcher (first run)..."
     # --system-site-packages lets pywebview use the system's GTK/WebKit bindings on Linux
     python3 -m venv --system-site-packages "$VENV"
-    "$VENV/bin/pip" install --quiet pywebview psutil certifi
+    "$VENV/bin/pip" install --quiet pywebview psutil certifi sounddevice
 fi
+# voice mode (added in 0.3): microphone and speakers
+"$VENV/bin/python" -c "import sounddevice" 2>/dev/null || "$VENV/bin/pip" install --quiet sounddevice || true
 cd "$DIR"
 exec "$VENV/bin/python" -m llama_launcher "$@"
