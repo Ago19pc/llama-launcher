@@ -631,6 +631,7 @@ function currentAssistantId() {
 
 let previewTimer = null;
 function updatePreview() {
+  updateMemory();
   clearTimeout(previewTimer);
   previewTimer = setTimeout(async () => {
     if (!selectedModelId) { $("#cmd-preview").textContent = "Pick a model to see the command."; return; }
@@ -638,6 +639,157 @@ function updatePreview() {
     $("#cmd-preview").textContent = r.ok ? r.command : "⚠ " + r.error;
   }, 120);
 }
+
+/* ================================================ memory bars (RAM / VRAM) */
+const MEM_COLORS = { model: "#3b6fd8", context: "#2a9d8f", compute: "#8d99ae", mmproj: "#9b5de5", assistant: "#e9883a", runtime: "#c9a227", server: "#3b6fd8" };
+let memEstimate = null;       // last estimate for the form's settings
+let memTimer = null;
+let memSeq = 0;
+
+function serverRunning() { return !!(lastState && !["stopped", "crashed"].includes(lastState.state)); }
+
+function updateMemory() {
+  clearTimeout(memTimer);
+  memTimer = setTimeout(async () => {
+    if (!selectedModelId) { memEstimate = null; renderMemory(); return; }
+    // while a model runs, llama.cpp's fitting would see the memory it already uses:
+    // show the measured numbers instead and estimate again once it stops
+    if (serverRunning()) { renderMemory(); return; }
+    const seq = ++memSeq;
+    $("#mem-src").textContent = "estimating…";
+    const r = await api().memory_estimate(selectedModelId, currentAssistantId(), readSettings());
+    if (seq !== memSeq) return;
+    memEstimate = r.ok ? r : { error: r.error };
+    renderMemory();
+  }, 350);
+}
+
+function gib(mib) { return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GB` : `${Math.round(mib)} MB`; }
+
+// which bar a component is on, and how to move it (form field changes)
+const MOVABLE = {
+  model: { gpu: () => setField("ngl", "all"), ram: () => setField("ngl", "0"),
+           title: "GPU layers: all on the GPU, or none (CPU only, much slower)" },
+  context: { gpu: () => setField("no_kv_offload", false), ram: () => setField("no_kv_offload", true),
+             title: "Where the KV cache lives (-nkvo keeps it in RAM)" },
+  mmproj: { gpu: () => setField("mmproj_offload", true), ram: () => setField("mmproj_offload", false),
+            title: "Run the vision projector on the GPU or the CPU" },
+  assistant: { gpu: () => setField("ngld", "all"), ram: () => setField("ngld", "0"),
+               title: "Assistant model layers on the GPU or the CPU" },
+};
+
+function memTotals(m) {
+  const gpu = (m && m.gpus || [])[0];
+  const unif = unified();
+  const ramTotal = m && m.mem ? m.mem.total / 2 ** 20 : (S.gpu && S.gpu.ram_mib) || 0;
+  const ramUsed = m && m.mem ? m.mem.used / 2 ** 20 : 0;
+  const vramTotal = unif ? 0 : (gpu && gpu.mem_total) || S.vram_mib || 0;
+  const vramUsed = unif ? 0 : (gpu && gpu.mem_used) || 0;
+  return { unif, ramTotal, ramUsed, vramTotal, vramUsed, hasVram: !unif && vramTotal > 0 };
+}
+
+function renderMemory() {
+  const panel = $("#mem-panel");
+  if (!panel) return;
+  const m = lastMetrics;
+  if (!selectedModelId || !m || !m.mem) { panel.hidden = true; return; }
+  panel.hidden = false;
+  const t = memTotals(m);
+  const running = serverRunning();
+  const proc = m.process || null;
+  const bars = { vram: [], ram: [] };
+  let legend = [];
+  let src = "";
+
+  if (running && proc) {
+    // measured: what llama-server uses now, and everything else
+    const vr = proc.vram_mib || 0, rr = proc.rss / 2 ** 20;
+    const name = (lastState.model || "llama-server") + " (measured)";
+    if (t.hasVram && vr) bars.vram.push({ id: "server", mib: vr, label: name });
+    bars.ram.push({ id: "server", mib: rr, label: name });
+    legend.push({ id: "server", label: name, size: [t.hasVram && vr ? `${gib(vr)} VRAM` : "", `${gib(rr)} RAM`].filter(Boolean).join(" + ") });
+    src = "live";
+    var otherV = Math.max(0, t.vramUsed - vr), otherR = Math.max(0, t.ramUsed - rr);
+  } else {
+    if (!memEstimate) { $("#mem-src").textContent = "estimating…"; }
+    if (memEstimate && memEstimate.error) {
+      $("#mem-bars").innerHTML = ""; $("#mem-legend").innerHTML = "";
+      $("#mem-src").textContent = "";
+      $("#mem-warn").textContent = "⚠ " + memEstimate.error; $("#mem-warn").hidden = false;
+      return;
+    }
+    const segs = memEstimate ? memEstimate.segments : [];
+    const byId = {};
+    for (const sg of segs) {
+      const where = t.hasVram ? sg.where : "ram";
+      bars[where].push({ id: sg.id, mib: sg.mib, label: sg.label });
+      const e = byId[sg.id] || (byId[sg.id] = { id: sg.id, label: sg.label, parts: {}, approx: sg.how !== "llama.cpp" });
+      e.parts[where] = (e.parts[where] || 0) + sg.mib;
+    }
+    legend = Object.values(byId).map(e => ({
+      ...e, size: Object.entries(e.parts).map(([w, v]) => `${gib(v)}${t.hasVram ? " " + (w === "vram" ? "VRAM" : "RAM") : ""}`).join(" + ")
+        + (e.approx ? " (approx.)" : ""),
+    }));
+    src = memEstimate ? (memEstimate.source === "llama.cpp" ? "estimate from llama.cpp" : "rough estimate") : "";
+    var otherV = t.vramUsed, otherR = t.ramUsed;
+  }
+
+  const row = (key, label, total, other, items, marker) => {
+    const sum = other + items.reduce((a, b) => a + b.mib, 0);
+    const over = total > 0 && sum > total;
+    const scale = Math.max(total, sum) || 1;
+    const segsHtml = [`<span class="other" style="width:${100 * other / scale}%" title="Other apps and the system: ${gib(other)}"></span>`]
+      .concat(items.map(it => `<span style="width:${100 * it.mib / scale}%;background:${MEM_COLORS[it.id] || "#888"}" title="${esc(it.label)}: ${gib(it.mib)}"></span>`))
+      .join("");
+    const mark = marker ? `<i style="left:${100 * marker.at / scale}%" title="${esc(marker.title)}"></i>` : "";
+    return { over, sum, html: `<div class="mbar-wrap"><div class="bar-label"><span>${label}</span>
+      <span>${gib(sum)} of ${gib(total)}${over ? " · doesn't fit" : ""}</span></div>
+      <div class="mbar${over ? " over" : ""}" role="img" aria-label="${label}: ${gib(sum)} of ${gib(total)}">${segsHtml}${mark}</div></div>` };
+  };
+
+  const out = [];
+  let warn = "";
+  if (t.hasVram) {
+    const v = row("vram", "VRAM", t.vramTotal, otherV, bars.vram);
+    out.push(v.html);
+    if (v.over && !running) {
+      warn += `VRAM is ${gib(v.sum - t.vramTotal)} short. ` + (memEstimate && memEstimate.fit
+        ? "Auto-fit will move layers to RAM (slower). " : "The start may fail. ")
+        + "Try: KV cache in RAM, a smaller context, or the vision projector on the CPU.";
+    }
+  }
+  const budget = t.unif && S.gpu ? { at: S.gpu.mem_mib, title: `GPU limit: ${gib(S.gpu.mem_mib)}` } : null;
+  const r = row("ram", t.unif ? "Memory (shared by CPU and GPU)" : "RAM", t.ramTotal, otherR, bars.ram, budget);
+  out.push(r.html);
+  if (r.over && !running) warn += (warn ? " " : "") + `RAM is ${gib(r.sum - t.ramTotal)} short: the system will swap or the start may fail.`;
+
+  $("#mem-bars").innerHTML = out.join("");
+  const canMove = t.hasVram && !running;
+  $("#mem-legend").innerHTML = [{ id: "other", label: "Other apps and the system", size: [t.hasVram ? `${gib(otherV)} VRAM` : "", `${gib(otherR)} RAM`].filter(Boolean).join(" + ") }]
+    .concat(legend).map(e => {
+      const mv = canMove && MOVABLE[e.id];
+      let place = "";
+      if (mv) {
+        // "mostly on the GPU" counts as GPU: the token embeddings always stay in RAM
+        const v = (e.parts && e.parts.vram) || 0, r = (e.parts && e.parts.ram) || 0;
+        const onG = v > 0 && v >= 0.8 * (v + r), onR = v === 0 && r > 0;
+        place = `<span class="place" title="${esc(mv.title)}"><button type="button" data-mv="${e.id}" data-to="gpu" class="${onG ? "on" : ""}">GPU</button><button type="button" data-mv="${e.id}" data-to="ram" class="${onR ? "on" : ""}">RAM</button></span>`;
+      }
+      return `<li><span class="dot ${e.id === "other" ? "other" : ""}" style="${e.id === "other" ? "" : `background:${MEM_COLORS[e.id] || "#888"}`}"></span>
+        <span class="name">${esc(e.label)}</span><span class="size">${esc(e.size)}</span>${place}</li>`;
+    }).join("");
+  $("#mem-src").textContent = running ? "measured now · stop to estimate new settings" : src;
+  const note = !running && memEstimate && memEstimate.note ? memEstimate.note : "";
+  $("#mem-warn").textContent = warn || note;
+  $("#mem-warn").hidden = !(warn || note);
+}
+
+$("#mem-legend").addEventListener("click", e => {
+  const b = e.target.closest("button[data-mv]");
+  if (!b) return;
+  MOVABLE[b.dataset.mv][b.dataset.to]();
+  form.dispatchEvent(new Event("input"));
+});
 
 form.addEventListener("input", () => {
   updateAssistantGroup();
@@ -903,6 +1055,7 @@ const STATE_TEXT = {
 function renderStatus(s) {
   const changed = !lastState || lastState.state !== s.state;
   lastState = s;
+  if (changed) updateMemory();
   $("#status-pill").dataset.state = s.state;
   $("#status-text").textContent = (STATE_TEXT[s.state] || STATE_TEXT.unknown)(s);
   const running = !["stopped", "crashed"].includes(s.state);
@@ -1601,6 +1754,7 @@ async function pollMetrics() {
       lastMetrics = m;
       recordMetrics(m);
       renderMini(m);
+      renderMemory();
       if (currentView === "monitor") renderMonitor(m);
     }
   } catch (e) { /* closing */ }

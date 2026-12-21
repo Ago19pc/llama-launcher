@@ -265,6 +265,9 @@ class Monitor:
             self._prev_net = net
 
             out["process"] = self._process(pid)
+            if out["process"] and isinstance(self.gpu, NvidiaGpu):
+                from .memory import process_vram_mib
+                out["process"]["vram_mib"] = process_vram_mib().get(pid)
 
         if self.gpu.available():
             out["gpus"] = self.gpu.sample()

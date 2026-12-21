@@ -6,6 +6,7 @@ Pick a model from a gallery, choose or tweak a configuration, press **Start**, a
 
 - **Ready-to-run downloads** for Windows, macOS and Linux (.deb and AppImage), no Python needed, and **self-updating** from 🧰 Tools
 - **Native desktop app**, not a browser tab: model gallery with cover images, file size and a "fits in VRAM" hint
+- **Memory bars before you start**: RAM and VRAM split by component (weights, KV cache, compute buffers, vision projector, assistant), estimated by llama.cpp itself; move each part between GPU and RAM with one click, and see the real use while the model runs
 - Saved **configurations** (model + assistant + settings), one click to load
 - **First-class assistant models** for speculative decoding (MTP, EAGLE3, simple draft): link a draft model
   to its main model once and it's paired automatically; the monitor shows the **draft acceptance rate**

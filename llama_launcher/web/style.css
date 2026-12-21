@@ -610,3 +610,24 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .mac-gpu code { font-size: 11.5px; user-select: all; }
 .setup-actions { display: flex; gap: 8px; }
 .setup-actions .btn.big { margin-top: 8px; }
+
+/* ---- memory bars (RAM / VRAM per component) ---- */
+.mem-panel { border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; margin: 4px 0 14px; background: var(--bg); display: flex; flex-direction: column; gap: 8px; }
+.mem-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.mbar-wrap { display: flex; flex-direction: column; gap: 4px; }
+.mbar { position: relative; display: flex; height: 16px; border-radius: 6px; overflow: hidden; background: var(--bg-sunk); }
+.mbar.over { box-shadow: 0 0 0 2px var(--bad); }
+.mbar > span { height: 100%; min-width: 2px; transition: width .35s; border-right: 1px solid var(--bg); }
+.mbar > span:last-of-type { border-right: 0; }
+.mbar > span.other { background: repeating-linear-gradient(135deg, var(--fg-muted) 0 3px, transparent 3px 6px); opacity: .45; }
+.mbar > i { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--fg); opacity: .7; }
+.mem-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.mem-legend li { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.mem-legend .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.mem-legend .dot.other { background: var(--fg-muted); opacity: .45; }
+.mem-legend .name { flex: 1; min-width: 0; }
+.mem-legend .size { color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mem-legend .place { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; flex: none; }
+.mem-legend .place button { font: inherit; font-size: 11px; padding: 2px 8px; border: 0; background: transparent; color: var(--fg-muted); cursor: pointer; }
+.mem-legend .place button.on { background: var(--accent); color: var(--accent-fg); }
+.mem-legend .place button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

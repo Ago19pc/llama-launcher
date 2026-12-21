@@ -16,7 +16,7 @@ from pathlib import Path
 
 import webview
 
-from . import __version__, chat, config, hf, installer, metrics, server, terminal, theme, updater
+from . import __version__, chat, config, hf, installer, memory, metrics, server, terminal, theme, updater
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -512,6 +512,15 @@ class Api:
             models, model, assistant = self._resolve(model_id, assistant_id)
             cmd = server.build_command(models["server_path"], model, assistant, settings)
             return _ok(command=server.format_command(cmd))
+        except Exception as e:
+            return _err(e)
+
+    def memory_estimate(self, model_id, assistant_id, settings):
+        """RAM/VRAM each component of this run will take (see memory.py)."""
+        try:
+            models, model, assistant = self._resolve(model_id, assistant_id)
+            est = memory.estimate(models["server_path"], model, assistant, settings, self._gpu)
+            return _ok(**est)
         except Exception as e:
             return _err(e)
 
