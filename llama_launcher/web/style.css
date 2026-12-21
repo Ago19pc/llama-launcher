@@ -631,3 +631,20 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .mem-legend .place button { font: inherit; font-size: 11px; padding: 2px 8px; border: 0; background: transparent; color: var(--fg-muted); cursor: pointer; }
 .mem-legend .place button.on { background: var(--accent); color: var(--accent-fg); }
 .mem-legend .place button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* ---- voice section in Tools ---- */
+.voice-grid { display: flex; flex-direction: column; gap: 6px; }
+.vrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 13em) auto; gap: 8px; align-items: center; font-size: 13px; }
+.vrow small { color: var(--fg-muted); font-size: 12px; margin-left: 4px; }
+.vrow select { min-width: 0; }
+.vrow select:empty { visibility: hidden; }
+.vlangs { width: 100%; border-collapse: collapse; font-size: 13px; }
+.vlangs th { text-align: left; font-weight: 600; font-size: 12px; color: var(--fg-muted); padding: 2px 8px 4px 0; }
+.vlangs td { padding: 3px 8px 3px 0; vertical-align: middle; }
+.vlangs td label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-weight: normal; margin: 0; }
+.vlangs td:last-child, .vlangs th:last-child { text-align: center; width: 6em; }
+.vlangs select { font-size: 12px; }
+.vlangs tr.off td:nth-child(n+2) { opacity: .45; }
+#btn-v-test { white-space: nowrap; }
+.v-ok { color: var(--ok); }
+@media (max-width: 640px) { .vrow { grid-template-columns: minmax(0, 1fr) auto; } .vrow > select, .vrow > span:nth-child(2) { grid-column: 1 / -1; } }

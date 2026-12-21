@@ -16,7 +16,7 @@ from pathlib import Path
 
 import webview
 
-from . import __version__, chat, config, hf, installer, memory, metrics, server, terminal, theme, updater
+from . import __version__, chat, config, hf, installer, memory, metrics, server, terminal, theme, updater, voice
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -242,6 +242,8 @@ class Api:
             return self._finish_opencode(job)
         if kind == "launcher":
             return self._finish_launcher(job)
+        if kind == "voice":
+            return self._finish_voice(job)
         return self._register_download(job)
 
     # ------------------------------------------------------ tools: llama.cpp
@@ -267,11 +269,16 @@ class Api:
 
     def check_updates(self):
         """Newer llama.cpp / OpenCode releases than the installed ones, if any."""
-        out = {"llama": None, "opencode": None, "launcher": None}
+        out = {"llama": None, "opencode": None, "launcher": None, "whisper": None, "kokoro": None}
         try:
             u = updater.check()
             if u["newer"]:
                 out["launcher"] = u["latest"]
+        except Exception:
+            pass
+        try:
+            vu = voice.check_updates()
+            out["whisper"], out["kokoro"] = vu["whisper"], vu["kokoro"]
         except Exception:
             pass
         try:
@@ -392,6 +399,93 @@ class Api:
             if d.is_dir() and d.name.startswith("llama.cpp-") and d != final and not running:
                 shutil.rmtree(d, ignore_errors=True)
         return {"path": str(final)}
+
+    # ---------------------------------------------------------- tools: voice
+    def voice_state(self):
+        try:
+            return _ok(**voice.state())
+        except Exception as e:
+            return _err(e)
+
+    def whisper_options(self):
+        try:
+            return _ok(**voice.whisper_options())
+        except Exception as e:
+            return _err(e)
+
+    def _voice_download(self, items, dest, extra, label):
+        job = self._downloads.start_urls(items, dest, extra={"kind": "voice", "label": label, **extra}, label=label)
+        return _ok(id=job)
+
+    def install_whisper(self, option_id):
+        try:
+            o = voice.whisper_options()
+            opt = next((x for x in o["options"] if x["id"] == option_id), None)
+            if not opt:
+                raise RuntimeError(o["note"] or "That build isn't available for this computer")
+            return self._voice_download(opt["urls"], voice.engines_dir() / "_downloads",
+                                        {"what": "whisper", "file": opt["urls"][0]["name"], "items": opt["urls"],
+                                         "name": f"whisper.cpp-{o['tag']}-{opt['id']}", "tag": o["tag"],
+                                         "backend": opt["id"]}, f"whisper.cpp {o['tag']} · {opt['label']}")
+        except Exception as e:
+            return _err(e)
+
+    def install_kokoro(self):
+        try:
+            r = voice.kokoro_release()
+            return self._voice_download([r["file"]], voice.engines_dir() / "_downloads",
+                                        {"what": "kokoro", "file": r["file"]["name"], "items": [r["file"]],
+                                         "name": f"kokoro-engine-{r['version']}", "version": r["version"]},
+                                        f"Kokoro voice engine {r['version']}")
+        except Exception as e:
+            return _err(e)
+
+    def install_voice_models(self, whisper_model=None):
+        try:
+            wm = whisper_model or voice.settings()["whisper_model"]
+            items = voice.model_items(wm)
+            voice.save_settings({"whisper_model": wm})
+            if not items:
+                return _ok(done=True)
+            return self._voice_download(items, voice.models_dir(), {"what": "models", "items": items},
+                                        f"Voice models ({wm})")
+        except Exception as e:
+            return _err(e)
+
+    def _finish_voice(self, job):
+        x = job["extra"]
+        dest = Path(job["dest"])
+        voice.verify(dest, x["items"])
+        if x["what"] == "whisper":
+            path = voice.install_whisper(dest, x["file"], x["name"])
+            voice._save_engine("whisper", {"tag": x["tag"], "backend": x["backend"], "path": str(path)})
+            voice.remove_old("whisper", path.parent)
+            return {"path": str(path)}
+        if x["what"] == "kokoro":
+            path = voice.install_kokoro(dest, x["file"], x["name"])
+            voice._save_engine("kokoro", {"version": x["version"], "path": str(path)})
+            voice.remove_old("kokoro", path.parent)
+            return {"path": str(path)}
+        return {"path": str(dest)}
+
+    def voice_settings(self, changes):
+        try:
+            changes = dict(changes or {})
+            if "languages" in changes:
+                langs = [l for l in changes["languages"] if l in voice.LANGUAGES]
+                changes["languages"] = langs or ["en"]
+            return _ok(settings=voice.save_settings(changes))
+        except Exception as e:
+            return _err(e)
+
+    def voice_test(self, language="en"):
+        """Kokoro says a sentence and Whisper writes it back; returns the audio to play."""
+        try:
+            r = voice.round_trip(language)
+            r["wav"] = "data:audio/wav;base64," + base64.b64encode(r["wav"]).decode()
+            return _ok(**r)
+        except Exception as e:
+            return _err(e)
 
     # ------------------------------------------------------- tools: OpenCode
     def install_opencode(self, variant="cli"):

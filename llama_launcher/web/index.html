@@ -483,6 +483,34 @@
       </div>
     </section>
 
+    <section class="tool" id="tool-voice">
+      <div class="tool-head"><span class="tool-icon">🎙</span><div><b>Voice</b> <span class="muted small">(optional)</span>
+        <div class="muted small" id="tool-voice-status">Checking…</div></div></div>
+      <p class="muted small">Talk to OpenCode and hear the answers, all on this computer: whisper.cpp writes down what you say,
+        Kokoro reads the answer aloud. Install the three parts below, then try it.</p>
+      <div class="voice-grid">
+        <div class="vrow"><span><b>1. whisper.cpp</b> <small id="v-whisper-status">–</small></span>
+          <select id="v-whisper-build" aria-label="whisper.cpp build"></select>
+          <button type="button" class="btn small" id="btn-v-whisper">Install</button></div>
+        <div class="vrow"><span><b>2. Kokoro voice engine</b> <small id="v-kokoro-status">–</small></span>
+          <span></span>
+          <button type="button" class="btn small" id="btn-v-kokoro">Install</button></div>
+        <div class="vrow"><span><b>3. Voice models</b> <small id="v-models-status">–</small></span>
+          <select id="v-whisper-model" aria-label="Whisper model"></select>
+          <button type="button" class="btn small" id="btn-v-models">Download</button></div>
+      </div>
+      <table class="vlangs">
+        <thead><tr><th>Language</th><th>Voice that answers</th><th>I speak it</th></tr></thead>
+        <tbody id="v-langs"></tbody>
+      </table>
+      <div class="vrow" id="v-device-row" hidden><span>whisper.cpp runs on</span>
+        <select id="v-stt-device" aria-label="whisper.cpp runs on"><option value="auto">GPU</option><option value="cpu">CPU</option></select><span></span></div>
+      <div class="dialog-actions">
+        <span class="muted small" id="v-test-result"></span><div class="spacer"></div>
+        <button type="button" class="btn primary" id="btn-v-test" disabled>▶ Try it</button>
+      </div>
+    </section>
+
     <section class="tool">
       <div class="tool-head"><span class="tool-icon">⌘</span><div><b>OpenCode</b>
         <div class="muted small" id="tool-oc-status">Checking…</div></div></div>

@@ -505,7 +505,8 @@ let toastedUpdates = "";
 async function checkUpdates() {
   const u = await api().check_updates();
   const items = [u.launcher && `Llama Launcher ${u.launcher}`, u.llama && `llama.cpp ${u.llama}`,
-    u.opencode && `OpenCode ${u.opencode}`].filter(Boolean);
+    u.opencode && `OpenCode ${u.opencode}`, u.whisper && `whisper.cpp ${u.whisper}`,
+    u.kokoro && `Kokoro ${u.kokoro}`].filter(Boolean);
   const btn = $("#btn-tools");
   const show = items.length > 0 || restartPending;
   btn.classList.toggle("has-update", show);
@@ -1282,7 +1283,7 @@ function renderDownloads(list) {
     const status = {
       downloading: `${fmtBytes(d.done)} of ${fmtBytes(d.total)} · ${pct.toFixed(0)}%${d.speed ? ` · ${fmtRate(d.speed)}` : ""}${eta ? ` · ${eta} left` : ""}`,
       installing: "Unpacking and setting up…",
-      done: d.error ? `⚠ ${d.error}` : ({ llama: "✓ Installed, Llama Launcher now uses it", opencode: "✓ OpenCode installed", launcher: "✓ Installed, restart to use it" }[d.extra.kind] || "✓ Done, added to your models"),
+      done: d.error ? `⚠ ${d.error}` : ({ llama: "✓ Installed, Llama Launcher now uses it", opencode: "✓ OpenCode installed", launcher: "✓ Installed, restart to use it", voice: "✓ Installed" }[d.extra.kind] || "✓ Done, added to your models"),
       cancelled: `Cancelled at ${pct.toFixed(0)}% (download again to resume)`,
       error: `⚠ ${d.error || "failed"}`,
     }[d.state] || d.state;
@@ -1301,7 +1302,8 @@ function renderDownloads(list) {
         restartPending = true;
         if (confirm(`Llama Launcher ${d.extra.version} is installed. Restart now?`)) restartApp();
       }
-      if (["llama", "opencode", "launcher"].includes(d.extra.kind)) checkUpdates();
+      if (["llama", "opencode", "launcher", "voice"].includes(d.extra.kind)) checkUpdates();
+      if (d.extra.kind === "voice" && $("#dlg-tools").open) renderVoice();
       refresh().then(() => { if (d.result && d.result.id && !d.extra.is_assistant && (d.extra.kind || "hf") === "hf") selectModel(d.result.id); });
       toast(`${name} is ready`);
     }
@@ -1532,6 +1534,7 @@ async function openTools() {
   $("#tool-app-status").textContent = "Checking…";
   $("#tool-folders-status").innerHTML = `llama.cpp: ${esc(S.models.llama_cpp_dir || "–")}<br>Models: ${esc(S.models.models_dir || "–")}`;
   renderLauncher();
+  renderVoice();
   $("#tool-llama-builds").innerHTML = `<div class="hf-loading">Looking for the latest llama.cpp release…</div>`;
   const [t, o] = await Promise.all([api().tools_state(), api().llama_options()]);
   renderToolsState(t);
@@ -1934,3 +1937,92 @@ window.addEventListener("resize", () => { if (currentView === "monitor" && lastM
 /* ================================================================= start */
 if (window.pywebview && window.pywebview.api) init();
 else window.addEventListener("pywebviewready", init);
+
+
+/* ================================================================ voice */
+let voiceSt = null;
+async function renderVoice(withBuilds = true) {
+  const r = await api().voice_state();
+  if (!r.ok) { $("#tool-voice-status").textContent = "⚠ " + r.error; return; }
+  voiceSt = r;
+  const set = r.settings, m = r.models;
+  const ok = t => `<span class="v-ok">✓</span> ${esc(t)}`;
+  $("#v-whisper-status").innerHTML = r.whisper ? ok(`${r.whisper.tag} · ${r.whisper.backend}`) : "not installed";
+  $("#btn-v-whisper").textContent = r.whisper ? "Reinstall" : "Install";
+  $("#v-kokoro-status").innerHTML = r.kokoro ? ok(`version ${r.kokoro.version}`) : r.kokoro_dev ? ok("development copy") : "not installed";
+  $("#btn-v-kokoro").textContent = r.kokoro ? "Reinstall" : "Install";
+  const wm = $("#v-whisper-model");
+  wm.innerHTML = Object.entries(r.whisper_models).map(([id, label]) =>
+    `<option value="${esc(id)}" ${id === set.whisper_model ? "selected" : ""}>${esc(label)}${m.whisper[id] ? " ✓" : ""}</option>`).join("");
+  const allModels = m.whisper_ready && m.vad && m.kokoro;
+  $("#v-models-status").innerHTML = allModels ? ok("Whisper, VAD and Kokoro voices") : "not downloaded";
+  $("#btn-v-models").textContent = allModels ? "Downloaded" : "Download";
+  $("#btn-v-models").disabled = allModels;
+  // languages: English is the base; others are added (Kokoro's voice file already holds them)
+  $("#v-langs").innerHTML = Object.entries(r.languages).map(([code, L]) => {
+    const on = set.languages.includes(code);
+    return `<tr class="${on ? "" : "off"}">
+      <td><label><input type="checkbox" data-lang="${code}" ${on ? "checked" : ""} ${code === "en" ? "disabled title='Always installed'" : ""}> ${esc(L.name)}</label></td>
+      <td><select data-voice="${code}" ${on ? "" : "disabled"} aria-label="${esc(L.name)} voice">${L.voices.map(v =>
+        `<option ${v === set.voices[code] ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></td>
+      <td><input type="radio" name="v-lang" value="${code}" ${set.language === code ? "checked" : ""} ${on ? "" : "disabled"} aria-label="I speak ${esc(L.name)}"></td></tr>`;
+  }).join("");
+  $("#v-device-row").hidden = !(r.whisper && r.whisper.backend.startsWith("cuda"));
+  $("#v-stt-device").value = set.stt_device;
+  $("#btn-v-test").disabled = !r.ready;
+  $("#tool-voice-status").textContent = r.ready ? "Ready" : "Not set up yet";
+  if (withBuilds) {
+    const o = await api().whisper_options();
+    const sel = $("#v-whisper-build");
+    if (!o.ok || !o.options.length) {
+      sel.innerHTML = "";
+      $("#btn-v-whisper").disabled = true;
+      $("#v-whisper-status").textContent = o.ok ? o.note : "⚠ " + o.error;
+      return;
+    }
+    $("#btn-v-whisper").disabled = false;
+    sel.innerHTML = o.options.map(b => `<option value="${esc(b.id)}" ${b.usable ? "" : "disabled"} ${b.recommended ? "selected" : ""}>${esc(b.label)} · ${fmtSize(b.size)}</option>`).join("");
+    if (r.whisper && o.tag !== r.whisper.tag) $("#btn-v-whisper").textContent = `Update to ${o.tag}`;
+  }
+}
+
+async function voiceInstall(call, what) {
+  const r = await call();
+  if (!r.ok) return toast(r.error, true);
+  if (r.done) { toast(`${what} already downloaded`); return renderVoice(false); }
+  $("#dlg-tools").close();
+  showView("models");
+  toast(`Downloading ${what}…`);
+}
+$("#btn-v-whisper").addEventListener("click", () => voiceInstall(() => api().install_whisper($("#v-whisper-build").value), "whisper.cpp"));
+$("#btn-v-kokoro").addEventListener("click", () => voiceInstall(() => api().install_kokoro(), "the Kokoro voice engine"));
+$("#btn-v-models").addEventListener("click", () => voiceInstall(() => api().install_voice_models($("#v-whisper-model").value), "the voice models"));
+$("#v-whisper-model").addEventListener("change", async e => {
+  await api().voice_settings({ whisper_model: e.target.value });
+  renderVoice(false);
+});
+$("#v-stt-device").addEventListener("change", e => api().voice_settings({ stt_device: e.target.value }));
+$("#v-langs").addEventListener("change", async e => {
+  const set = voiceSt.settings;
+  if (e.target.dataset.lang) {
+    const langs = new Set(set.languages);
+    e.target.checked ? langs.add(e.target.dataset.lang) : langs.delete(e.target.dataset.lang);
+    await api().voice_settings({ languages: [...langs] });
+  } else if (e.target.dataset.voice) {
+    await api().voice_settings({ voices: { ...set.voices, [e.target.dataset.voice]: e.target.value } });
+  } else if (e.target.name === "v-lang") {
+    await api().voice_settings({ language: e.target.value });
+  }
+  renderVoice(false);
+});
+$("#btn-v-test").addEventListener("click", async () => {
+  const btn = $("#btn-v-test"), out = $("#v-test-result");
+  btn.disabled = true;
+  out.textContent = "Starting Kokoro and whisper.cpp…";
+  const r = await api().voice_test(voiceSt.settings.language);
+  btn.disabled = false;
+  if (!r.ok) { out.textContent = "⚠ " + r.error; return; }
+  out.innerHTML = `Heard: “${esc(r.heard)}” · voice ${r.tts_s}s, writing it down ${r.stt_s}s`;
+  out.title = `Said: ${r.said}`;
+  try { await new Audio(r.wav).play(); } catch (e) { /* no audio output */ }
+});
