@@ -85,7 +85,7 @@
           <div class="m-title"><span class="m-icon">🎮</span><span id="gpu-title">GPU</span></div>
           <div class="m-big"><span class="m-value" id="gpu-value">–</span><span class="m-unit">%</span></div>
           <canvas class="spark" id="spark-gpu"></canvas>
-          <div class="bar-label"><span>VRAM</span><span id="vram-text"></span></div>
+          <div class="bar-label"><span id="vram-label">VRAM</span><span id="vram-text"></span></div>
           <div class="bar"><span id="vram-bar"></span></div>
           <div class="kv" id="gpu-details"></div>
         </div>
@@ -205,7 +205,7 @@
               <label title="Let llama-server lower GPU layers (and an Auto context) until everything fits">Auto-fit
                 <select name="fit"><option value="on">on</option><option value="off">off</option></select>
               </label>
-              <label title="VRAM to leave free per GPU, in MiB">Keep free (MiB) <input type="number" name="fit_target" min="0" step="128"></label>
+              <label id="fit-target-label" title="VRAM to leave free per GPU, in MiB">Keep free (MiB) <input type="number" name="fit_target" min="0" step="128"></label>
               <label title="Smallest context Auto may choose">Min. context <input type="number" name="fit_ctx" min="512" step="512"></label>
             </div>
             <div class="row">
@@ -222,7 +222,10 @@
               </label>
               <label>Parallel slots <input type="number" name="parallel" min="1" max="64"></label>
             </div>
-            <label class="switch-row small">
+            <p class="field-tip" id="unified-note" hidden>🍎 On Apple Silicon the GPU is part of the chip and shares
+              the Mac's memory with the CPU, so there's no separate VRAM: options that move things between RAM and
+              VRAM don't apply here and are hidden.</p>
+            <label class="switch-row small" id="nkvo-row">
               <span>Keep KV cache in RAM <small>(-nkvo, frees VRAM)</small></span>
               <input type="checkbox" name="no_kv_offload" class="switch">
             </label>

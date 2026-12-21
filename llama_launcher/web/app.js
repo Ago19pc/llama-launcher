@@ -113,10 +113,13 @@ function mainModels() { return models().filter(m => m.role !== "assistant"); }
 function assistantModels() { return models().filter(m => m.role === "assistant"); }
 function modelById(id) { return models().find(m => m.id === id); }
 
+// Apple Silicon: the GPU shares the Mac's RAM ("unified memory"), there is no VRAM
+function unified() { return !!(S && S.gpu && S.gpu.unified); }
+
 function fitInfo(size) {
   if (!S.vram_mib || !size) return null;
   const ratio = size / (S.vram_mib * 1024 * 1024);
-  if (ratio <= 0.8) return { cls: "fit-ok", text: "Fits in VRAM" };
+  if (ratio <= 0.8) return { cls: "fit-ok", text: unified() ? "Fits in GPU memory" : "Fits in VRAM" };
   if (ratio <= 1.0) return { cls: "fit-tight", text: "Tight fit" };
   return { cls: "fit-over", text: "Partial offload" };
 }
@@ -191,7 +194,24 @@ function renderAll() {
   renderConfigs();
   renderModels();
   $("#btn-opencode").hidden = !S.opencode;
-  $("#vram-hint").textContent = S.vram_mib ? `GPU memory: ${(S.vram_mib / 1024).toFixed(1)} GB` : "";
+  $("#vram-hint").textContent = gpuHint();
+  applyPlatformFields();
+}
+
+function gpuHint() {
+  const g = S.gpu;
+  if (!g) return S.vram_mib ? `GPU memory: ${(S.vram_mib / 1024).toFixed(1)} GB` : "";
+  if (g.unified)
+    return `${g.name} · ${Math.round(g.ram_mib / 1024)} GB unified memory, about ${(g.mem_mib / 1024).toFixed(0)} GB usable by the GPU`;
+  return `${g.name} · ${(g.mem_mib / 1024).toFixed(1)} GB VRAM`;
+}
+
+function applyPlatformFields() {
+  const mac = unified();
+  $("#unified-note").hidden = !mac;
+  $("#nkvo-row").hidden = mac;
+  $("#fit-target-label").title = mac ? "Memory to leave free for macOS and your other apps, in MiB"
+                                     : "VRAM to leave free per GPU, in MiB";
 }
 
 function renderBanner() {
@@ -379,9 +399,15 @@ function updateNglTip() {
   const m = modelById(selectedModelId);
   const a = form.elements.use_assistant.checked ? modelById(form.elements.assistant_id.value) : null;
   const ngl = form.elements.ngl.value.trim().toLowerCase();
-  const need = m ? (m.size || 0) + (a ? a.size || 0 : 0) : 0;
-  const fits = S.vram_mib && need && need <= (S.vram_mib - 512) * 2 ** 20;
-  $("#ngl-tip").hidden = !(m && a && fits && (ngl === "auto" || ngl === ""));
+  // Weights are not all: the projector, compute buffers and CUDA graphs need room too,
+  // and so does the KV cache unless it stays in RAM. Leave Auto alone when it's close.
+  const vision = m && m.mmproj_size && form.elements.use_vision.checked && form.elements.mmproj_offload.checked;
+  const need = m ? (m.size || 0) + (a ? a.size || 0 : 0) + (vision ? m.mmproj_size : 0) : 0;
+  const reserve = 1536 + (Number(form.elements.fit_target.value) || 0);   // MiB
+  const fits = S.vram_mib && need && need <= (S.vram_mib - reserve) * 2 ** 20;
+  // On a Mac, Auto already puts every layer on the GPU when they fit
+  $("#ngl-tip").hidden = unified() || !(m && a && fits && form.elements.no_kv_offload.checked
+                                       && (ngl === "auto" || ngl === ""));
 }
 $("#btn-ngl-all").addEventListener("click", () => {
   setField("ngl", "all");
@@ -498,7 +524,7 @@ function updateVisionGroup() {
   const m = modelById(selectedModelId);
   const has = !!(m && m.mmproj_path);
   $("#vision-group").hidden = !has;
-  $("#vision-offload").hidden = !form.elements.use_vision.checked;
+  $("#vision-offload").hidden = !form.elements.use_vision.checked || unified();
 }
 
 function updateAssistantGroup() {
@@ -1515,7 +1541,7 @@ function renderMini(m) {
   if (m.mem) items.push(`<div class="ms"><b>${pct(m.mem.percent)}</b>RAM</div>`);
   if (gpu) {
     items.push(`<div class="ms"><b>${pct(gpu.util)}</b>GPU</div>`);
-    if (gpu.mem_total) items.push(`<div class="ms"><b>${(gpu.mem_used / 1024).toFixed(1)}/${(gpu.mem_total / 1024).toFixed(0)}G</b>VRAM</div>`);
+    if (gpu.mem_total && gpu.mem_used != null) items.push(`<div class="ms"><b>${(gpu.mem_used / 1024).toFixed(1)}/${(gpu.mem_total / 1024).toFixed(0)}G</b>${gpu.unified ? "GPU mem" : "VRAM"}</div>`);
   }
   $("#mini-stats").innerHTML = items.join("");
 }
@@ -1556,9 +1582,12 @@ function renderMonitor(m) {
     $("#gpu-title").textContent = gpu.name || "GPU";
     $("#gpu-value").textContent = gpu.util != null ? Math.round(gpu.util) : "–";
     spark("spark-gpu", [hist.gpu], { max: 100 });
-    $("#vram-text").textContent = gpu.mem_total ? `${(gpu.mem_used / 1024).toFixed(2)} / ${(gpu.mem_total / 1024).toFixed(1)} GB` : "";
-    setBar("vram-bar", gpu.mem_total ? gpu.mem_used / gpu.mem_total : 0);
+    $("#vram-label").textContent = gpu.unified ? "GPU memory (shared with RAM)" : "VRAM";
+    $("#vram-text").textContent = gpu.mem_total && gpu.mem_used != null ? `${(gpu.mem_used / 1024).toFixed(2)} / ${(gpu.mem_total / 1024).toFixed(1)} GB` : "";
+    setBar("vram-bar", gpu.mem_total && gpu.mem_used != null ? gpu.mem_used / gpu.mem_total : 0);
     $("#gpu-details").innerHTML = kv([
+      ["GPU cores", gpu.cores || null],
+      ["Unified RAM", gpu.ram_total ? `${(gpu.ram_total / 1024).toFixed(0)} GB` : null],
       ["Temperature", gpu.temp != null ? `${Math.round(gpu.temp)} °C` : null],
       ["Power", gpu.power != null ? `${gpu.power.toFixed(0)} W${gpu.power_limit ? " / " + gpu.power_limit.toFixed(0) + " W" : ""}` : null],
       ["Clock", gpu.clock != null ? `${Math.round(gpu.clock)} MHz` : null],

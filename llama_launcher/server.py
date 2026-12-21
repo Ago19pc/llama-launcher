@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shlex
 import shutil
 import signal
@@ -55,7 +56,7 @@ def build_command(server_path: str, model: dict, assistant: dict | None, setting
     s = merged_settings(settings)
     cmd = [server_path, "-m", model["path"]]
     cmd += ["-ngl", str(s["ngl"])]
-    if s["no_kv_offload"]:
+    if s["no_kv_offload"] and not apple_silicon():   # unified memory: it would only slow attention down
         cmd.append("-nkvo")
     cmd += ["-fa", str(s["flash_attn"])]
     # ctx 0 = "Auto": leave -c out so --fit can choose the largest context that fits
@@ -84,7 +85,7 @@ def build_command(server_path: str, model: dict, assistant: dict | None, setting
                 "-ngld", str(s["ngld"])]
     if model.get("mmproj_path") and s["use_vision"]:
         cmd += ["--mmproj", model["mmproj_path"]]
-        if not s["mmproj_offload"]:
+        if not s["mmproj_offload"] and not apple_silicon():   # same RAM either way on a Mac
             cmd.append("--no-mmproj-offload")
     if s["extra_args"].strip():
         cmd += shlex.split(s["extra_args"], posix=os.name != "nt")
@@ -97,18 +98,55 @@ def format_command(cmd: list[str]) -> str:
     return shlex.join(cmd)
 
 
-def detect_vram_mib() -> int | None:
-    """Largest GPU's memory in MiB, if an NVIDIA GPU is found."""
-    smi = shutil.which("nvidia-smi")
-    if not smi:
-        return None
+def _sysctl(name: str) -> str:
     try:
-        out = subprocess.run([smi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=5).stdout
-        values = [int(v) for v in out.split() if v.strip().isdigit()]
-        return max(values) if values else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+        return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def apple_silicon() -> bool:
+    return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+
+
+def detect_gpu() -> dict | None:
+    """The GPU llama-server will use and how much memory it can take, in MiB.
+
+    NVIDIA: the card's own VRAM. Apple Silicon: the GPU is part of the chip and shares
+    the Mac's RAM ("unified memory"); macOS lets Metal wire only part of it, so mem_mib
+    is that budget (what llama.cpp calls recommendedMaxWorkingSetSize), and ram_mib the whole RAM.
+    """
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        try:
+            out = subprocess.run([smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            rows = [r.rsplit(",", 1) for r in out.strip().splitlines() if "," in r]
+            rows = [(n.strip(), int(v)) for n, v in rows if v.strip().isdigit()]
+            if rows:
+                name, mib = max(rows, key=lambda r: r[1])
+                return {"kind": "nvidia", "name": name, "mem_mib": mib, "unified": False}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    if apple_silicon():
+        try:
+            ram = int(_sysctl("hw.memsize")) // 2 ** 20
+        except ValueError:
+            return None
+        wired = _sysctl("iogpu.wired_limit_mb")     # set by the user with sudo sysctl; 0 = macOS default
+        if wired.isdigit() and int(wired) > 0:
+            budget = min(int(wired), ram)
+        else:   # macOS default: about 2/3 of RAM up to 36 GB, 3/4 above
+            budget = int(ram * (0.75 if ram > 36 * 1024 else 2 / 3))
+        chip = _sysctl("machdep.cpu.brand_string") or "Apple Silicon"
+        return {"kind": "apple", "name": chip, "mem_mib": budget, "ram_mib": ram, "unified": True}
+    return None
+
+
+def detect_vram_mib() -> int | None:
+    """Memory the GPU can use, in MiB (VRAM, or the unified-memory budget on a Mac)."""
+    g = detect_gpu()
+    return g["mem_mib"] if g else None
 
 
 class ServerManager:

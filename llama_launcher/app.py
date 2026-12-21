@@ -46,7 +46,8 @@ class Api:
     def __init__(self):
         self._window: webview.Window | None = None
         self._manager = server.ServerManager(config.logs_dir() / "server.log")
-        self._vram = server.detect_vram_mib()
+        self._gpu = server.detect_gpu()
+        self._vram = self._gpu["mem_mib"] if self._gpu else None
         self._theme = theme.detect()
         self._monitor = metrics.Monitor(self._server_info)
         self._manager.on_line = self._monitor.tokens.feed
@@ -80,6 +81,7 @@ class Api:
             "defaults": server.DEFAULT_SETTINGS,
             "status": self._manager.status(),
             "vram_mib": self._vram,
+            "gpu": self._gpu,
             "theme": self._theme,
             "opencode": terminal.find_opencode() or (terminal.find_opencode_desktop() or [None])[0],
             "recent_folders": [f for f in st.get("recent_folders", []) if Path(f).is_dir()],

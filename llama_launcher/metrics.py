@@ -52,6 +52,41 @@ class NvidiaGpu:
         return gpus
 
 
+class AppleGpu:
+    """The GPU inside an Apple Silicon chip. Reads IOAccelerator's statistics (no sudo needed).
+
+    It has no VRAM of its own: mem_used is the RAM it holds right now, mem_total the share
+    of RAM macOS lets it use. Temperature and power need sudo (powermetrics), so they're left out.
+    """
+
+    def __init__(self):
+        from .server import apple_silicon, detect_gpu
+        self.info = detect_gpu() if apple_silicon() and shutil.which("ioreg") else None
+
+    def available(self) -> bool:
+        return bool(self.info)
+
+    def sample(self) -> list[dict]:
+        try:
+            out = subprocess.run(["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"],
+                                 capture_output=True, text=True, timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+
+        def stat(key):
+            m = re.search(r'"' + re.escape(key) + r'"\s*=\s*(\d+)', out)
+            return float(m[1]) if m else None
+
+        used = stat("In use system memory")
+        cores = stat("gpu-core-count")
+        return [{
+            "name": f"{self.info['name']} GPU", "util": stat("Device Utilization %"),
+            "mem_used": used / 2 ** 20 if used is not None else None,
+            "mem_total": float(self.info["mem_mib"]), "ram_total": float(self.info["ram_mib"]),
+            "unified": True, "cores": int(cores) if cores else None,
+        }]
+
+
 class AmdGpu:
     """AMD GPUs on Linux, read from sysfs (amdgpu driver)."""
 
@@ -164,6 +199,8 @@ class Monitor:
         self.get_server = get_server
         self.tokens = TokenStats()
         self.gpu = NvidiaGpu()
+        if not self.gpu.available():
+            self.gpu = AppleGpu()
         if not self.gpu.available():
             self.gpu = AmdGpu()
         self.latest: dict = {}

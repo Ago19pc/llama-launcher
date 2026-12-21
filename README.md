@@ -37,7 +37,7 @@ No Python needed; the app downloads everything else for you (llama.cpp, OpenCode
 | Your computer | File | How to start it |
 |---|---|---|
 | **Windows 10/11** | `LlamaLauncher-…-windows-x64.exe` | Double-click it. If Windows says "Windows protected your PC", click **More info → Run anyway** (the app isn't signed with a paid certificate). |
-| **Mac (Apple Silicon)** | `LlamaLauncher-…-macos-arm64.zip` | Unzip it and move **Llama Launcher** to Applications. The first time, **right-click → Open** (it isn't notarized by Apple). |
+| **Mac (Apple Silicon)** | `LlamaLauncher-…-macos-arm64.zip` | Unzip it and move **Llama Launcher** to Applications. The first time macOS blocks it (it isn't notarized by Apple): open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. (On macOS 14 and older, **right-click → Open** also works.) If it says the app "is damaged", run `xattr -dr com.apple.quarantine "/Applications/Llama Launcher.app"` in Terminal. |
 | **Ubuntu / Debian / Mint** | `llama-launcher_…_all.deb` | Double-click it to install, or `sudo apt install ./llama-launcher_…_all.deb`. It appears in the app grid. |
 | **Any other Linux** | `LlamaLauncher-…-x86_64.AppImage` | Make it executable (right-click → Properties → "Executable as program", or `chmod +x`), then double-click it. |
 
@@ -46,6 +46,12 @@ The app checks for new versions: a red dot on **🧰 Tools** means one is out, a
 
 **For GPU speed:** NVIDIA cards need the normal NVIDIA driver (nothing else: the CUDA libraries come with
 the llama.cpp build the app downloads). AMD and Intel GPUs work through Vulkan with their usual drivers.
+
+**On a Mac with Apple Silicon** (M1 and later) the GPU is part of the chip and shares the Mac's memory with the
+CPU ("unified memory"), so there's no separate VRAM. llama.cpp uses it through Metal, nothing to install.
+macOS lets the GPU use about two thirds of the RAM (three quarters above 36 GB): the app shows that budget
+instead of VRAM, ignores the options that only move data between RAM and VRAM ("Keep KV cache in RAM",
+"Run projector on GPU") and reads GPU load and memory without needing your password. Intel Macs aren't supported.
 
 ### Or run it from source
 
@@ -119,7 +125,7 @@ The app links all three together automatically. (The author's assistant file is 
 | Assistant (speculative decoding) | **on**, type `draft-mtp`, draft tokens **4**, min prob **0.75** | Gemma's MTP head guesses tokens ahead; about 70% are accepted, which gives a big speed-up |
 | Vision | **on**, projector on GPU | image input in Chat (turn the projector to CPU if you run out of memory) |
 | Context size | **65536** | long chats and coding sessions |
-| GPU layers | **all** | auto-fit is cautious when an assistant model is loaded and keeps layers on the CPU (about 25% slower) |
+| GPU layers | **all** | auto-fit is cautious when an assistant model is loaded and keeps layers on the CPU (about 25% slower). It's right at the limit of 8 GB: if the server stops with `CUDA error: out of memory`, put the projector on CPU or go back to **auto** |
 | Keep KV cache in RAM | **on** | the 64k context lives in system RAM, so the whole model fits in 8 GB |
 | KV cache K / V | **q8_0 / q8_0** | halves the memory of the context with no visible quality loss |
 | Flash attention | **on** | |

@@ -243,6 +243,7 @@ def load_models() -> dict:
         if m.get("mmproj"):
             mp = expand(m["mmproj"], folder)
             m["mmproj_path"] = str(mp)
+            m["mmproj_size"] = mp.stat().st_size if mp.is_file() else 0
             if not mp.is_file():
                 problems.append(f"vision projector not found: {mp}")
         m["problems"] = problems

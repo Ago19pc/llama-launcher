@@ -3,7 +3,7 @@
 | Your computer | File | How to start it |
 |---|---|---|
 | **Windows 10/11** | `LlamaLauncher-…-windows-x64.exe` | Double-click. Windows may say "Windows protected your PC": click **More info → Run anyway** (the app isn't signed with a paid certificate). |
-| **Mac (Apple Silicon)** | `LlamaLauncher-…-macos-arm64.zip` | Unzip, move **Llama Launcher** to Applications. The first time, **right-click → Open** (the app isn't notarized by Apple). |
+| **Mac (Apple Silicon)** | `LlamaLauncher-…-macos-arm64.zip` | Unzip, move **Llama Launcher** to Applications. The first time macOS blocks it (the app isn't notarized by Apple): **System Settings → Privacy & Security → Open Anyway** (on macOS 14 and older, right-click → Open also works). |
 | **Ubuntu / Debian** | `llama-launcher_…_all.deb` | Double-click to install, or `sudo apt install ./llama-launcher_…_all.deb`. It appears in the app grid. |
 | **Any other Linux** | `LlamaLauncher-…-x86_64.AppImage` | Make it executable (right-click → Properties → "Executable as program", or `chmod +x`), then double-click. |
 
