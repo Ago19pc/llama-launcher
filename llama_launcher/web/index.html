@@ -198,6 +198,9 @@
               <label>GPU layers <input type="text" name="ngl" placeholder="auto"></label>
             </div>
             <p class="field-warn" id="ctx-warn" hidden></p>
+            <p class="field-tip" id="ngl-tip" hidden>💡 This model and its assistant fit in your GPU memory.
+              Auto may keep some layers on the CPU to be safe; all layers on the GPU is usually much faster.
+              <button type="button" class="btn small primary" id="btn-ngl-all">Use all layers</button></p>
             <div class="row three">
               <label title="Let llama-server lower GPU layers (and an Auto context) until everything fits">Auto-fit
                 <select name="fit"><option value="on">on</option><option value="off">off</option></select>

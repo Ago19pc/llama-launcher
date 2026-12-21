@@ -137,6 +137,8 @@ async function init() {
   setInterval(poll, 1000);
   pollMetrics();
   setInterval(pollMetrics, 1000);
+  setTimeout(checkUpdates, 3000);
+  setInterval(checkUpdates, 6 * 3600 * 1000);
 }
 
 async function refresh() {
@@ -373,8 +375,32 @@ function updateFitFields() {
   form.elements.fit_ctx.disabled = !on || Number(form.elements.ctx.value) !== 0;
 }
 
+function updateNglTip() {
+  const m = modelById(selectedModelId);
+  const a = form.elements.use_assistant.checked ? modelById(form.elements.assistant_id.value) : null;
+  const ngl = form.elements.ngl.value.trim().toLowerCase();
+  const need = m ? (m.size || 0) + (a ? a.size || 0 : 0) : 0;
+  const fits = S.vram_mib && need && need <= (S.vram_mib - 512) * 2 ** 20;
+  $("#ngl-tip").hidden = !(m && a && fits && (ngl === "auto" || ngl === ""));
+}
+$("#btn-ngl-all").addEventListener("click", () => {
+  setField("ngl", "all");
+  form.dispatchEvent(new Event("input"));
+  toast("GPU layers set to all. Save the configuration to keep it.");
+});
+
+async function checkUpdates() {
+  const u = await api().check_updates();
+  const items = [u.llama && `llama.cpp ${u.llama}`, u.opencode && `OpenCode ${u.opencode}`].filter(Boolean);
+  const btn = $("#btn-tools");
+  btn.classList.toggle("has-update", items.length > 0);
+  btn.title = items.length ? `Updates available: ${items.join(", ")}` : "Tools: install or update llama.cpp and OpenCode";
+  if (items.length) toast(`Update available: ${items.join(" and ")}. Open 🧰 Tools to install.`);
+}
+
 function updateCtxWarning() {
   updateFitFields();
+  updateNglTip();
   const m = modelById(selectedModelId);
   const max = m && m.meta && m.meta.context_length;
   const ctx = Number(form.elements.ctx.value);
@@ -904,6 +930,7 @@ function renderDownloads(list) {
     box.appendChild(el);
     if (d.state === "done" && !seenDone.has(d.id)) {
       seenDone.add(d.id);
+      if (["llama", "opencode"].includes(d.extra.kind)) checkUpdates();
       refresh().then(() => { if (d.result && d.result.id && !d.extra.is_assistant && (d.extra.kind || "hf") === "hf") selectModel(d.result.id); });
       toast(`${name} is ready`);
     }

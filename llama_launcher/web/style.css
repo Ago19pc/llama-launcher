@@ -588,3 +588,12 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .setup-download { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 14px; background: var(--accent-soft); }
 .setup-download p { margin: 0 0 4px; }
 .setup-download select { flex: 1; }
+
+.field-tip { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.45;
+  background: var(--accent-soft); color: var(--fg); }
+.field-tip .btn { margin-top: 6px; }
+#btn-tools { position: relative; }
+#btn-tools.has-update::after {
+  content: ""; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--bad); box-shadow: 0 0 0 2px var(--bg-elev);
+}

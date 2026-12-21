@@ -248,6 +248,25 @@ class Api:
                          "config_exists": installer.opencode_config_path().exists()},
         }
 
+    def check_updates(self):
+        """Newer llama.cpp / OpenCode releases than the installed ones, if any."""
+        out = {"llama": None, "opencode": None}
+        try:
+            t = self.tools_state()
+            if t["llama"]["managed"] and t["llama"]["engine"]:
+                latest = installer.latest_llama_release()["tag"]
+                cur = t["llama"]["engine"].get("tag", "")
+                num = lambda tag: int(re.sub(r"\D", "", tag) or 0)  # noqa: E731
+                if num(latest) > num(cur):
+                    out["llama"] = latest
+            if t["opencode"]["path"] and t["opencode"]["version"]:
+                latest = installer.opencode_release()["tag"].lstrip("v")
+                if latest not in t["opencode"]["version"]:
+                    out["opencode"] = latest
+        except Exception:
+            pass
+        return out
+
     def llama_options(self):
         try:
             return _ok(**installer.llama_options())
