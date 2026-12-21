@@ -18,6 +18,7 @@ No Python needed. Then open **🧰 Tools** in the app to download llama.cpp and 
   - **Always listening** or **Push to talk**: hold the button, or press Ctrl+Alt+Space to start and again to send. On GNOME one click makes that shortcut work in every app; elsewhere bind any system shortcut to `llama-launcher --ptt`.
   - **Talk over it** to stop the answer. While OpenCode works, say "stop" to stop the agent, or anything else to add to its task.
 - **Memory bars before you start**: RAM and VRAM split into model weights, KV cache, compute buffers, vision projector and assistant, estimated by llama.cpp itself. Move each part between GPU and RAM with one click; a warning says what to change when something doesn't fit. While the model runs, they show what it really uses.
+- **Recommended setup for low-VRAM GPUs** in the [README](https://github.com/Ago19pc/llama-launcher#recommended-setup-for-low-vram-gpus-gemma-4-12b-with-token-prediction-and-vision): Gemma 4 12B with token prediction and vision on 8 GB of VRAM. The whole model stays on the GPU; the context and the vision projector go to system RAM, so you can give it a big context (128K costs about 1.4 GB of RAM and no VRAM).
 - The settings panel is wider and you can drag its edge to resize it.
 - Fewer requests to GitHub (answers are cached), so its hourly limit isn't reached; if it is, the app says when to try again.
 - CUDA builds your driver can't run no longer look like a request to update it.
