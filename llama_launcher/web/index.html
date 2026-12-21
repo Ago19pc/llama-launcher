@@ -305,8 +305,8 @@
 <div id="setup" class="setup" hidden>
   <div class="setup-card">
     <div class="setup-logo">🦙</div>
-    <h1>Welcome to Llama Launcher</h1>
-    <p class="muted">Tell me where llama.cpp and your models live. You can change this later in <code>config/models.json</code>.</p>
+    <h1 id="setup-title">Welcome to Llama Launcher</h1>
+    <p class="muted" id="setup-intro">Tell me where llama.cpp and your models live. You can change this later from 🧰 Tools.</p>
     <label>llama.cpp folder
       <div class="input-btn"><input id="setup-llama" type="text"><button class="btn" data-browse="setup-llama" data-kind="folder">Browse</button></div>
     </label>
@@ -317,7 +317,10 @@
       <div class="input-btn"><input id="setup-models" type="text"><button class="btn" data-browse="setup-models" data-kind="folder">Browse</button></div>
     </label>
     <p id="setup-error" class="error" hidden></p>
-    <button class="btn primary big" id="btn-setup-done">Let's go</button>
+    <div class="setup-actions">
+      <button class="btn primary big" id="btn-setup-done">Let's go</button>
+      <button class="btn ghost big" id="btn-setup-cancel" hidden>Cancel</button>
+    </div>
     <div class="setup-or"><span>or</span></div>
     <div class="setup-download">
       <b>Don't have llama.cpp yet?</b>
@@ -326,6 +329,7 @@
         <select id="setup-build"><option>Checking your hardware…</option></select>
         <button class="btn primary" id="btn-setup-download" disabled>⬇ Download for me</button>
       </div>
+      <p class="error small" id="setup-build-error" hidden></p>
     </div>
   </div>
 </div>
@@ -459,6 +463,16 @@
       <div class="dialog-actions">
         <span class="muted small" id="tool-llama-note"></span><div class="spacer"></div>
         <button type="button" class="btn primary" id="btn-install-llama" disabled>Install</button>
+      </div>
+    </section>
+
+    <section class="tool">
+      <div class="tool-head"><span class="tool-icon">📂</span><div><b>Folders</b>
+        <div class="muted small" id="tool-folders-status"></div></div></div>
+      <div class="dialog-actions">
+        <span class="muted small">Where llama.cpp and your models are. Your models and configurations are kept.</span>
+        <div class="spacer"></div>
+        <button type="button" class="btn ghost" id="btn-reconfigure">Change folders…</button>
       </div>
     </section>
 

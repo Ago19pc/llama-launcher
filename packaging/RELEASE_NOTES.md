@@ -11,6 +11,12 @@ No Python needed. Then open **🧰 Tools** in the app to download llama.cpp and 
 
 `SHA256SUMS.txt` has the checksums of every file.
 
+## What's new in 0.2.2
+
+- **Mac: downloads work again.** The app couldn't verify GitHub's and Hugging Face's certificates, so it couldn't download llama.cpp, models or updates (the "Download for me" button stayed grey). It now ships its own list of trusted certificates.
+- If the list of llama.cpp builds can't be loaded, the first-run screen says why and offers **Try again**.
+- **🧰 Tools → Folders → Change folders…** reopens the first-run screen to change where llama.cpp and your models are. Your models and configurations are kept.
+
 ## What's new in 0.2.1
 
 - **Macs with Apple Silicon**: the app knows the GPU shares the Mac's memory. It shows the chip and how much of the RAM the GPU may use instead of VRAM, hides the RAM/VRAM options that don't apply there, and shows GPU load and memory in the monitor.

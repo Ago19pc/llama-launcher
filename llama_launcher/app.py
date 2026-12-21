@@ -613,6 +613,27 @@ def _userns_restricted() -> bool:
         return False
 
 
+def _use_certifi_on_mac():
+    """Give Python's HTTPS a list of trusted certificates on macOS.
+
+    The Python inside the packaged app (and python.org's, until "Install Certificates" is run)
+    looks for them in a folder that doesn't exist on the user's Mac, so every download from
+    GitHub or Hugging Face fails with CERTIFICATE_VERIFY_FAILED. certifi ships its own list.
+    """
+    if sys.platform != "darwin" or os.environ.get("SSL_CERT_FILE"):
+        return
+    import ssl
+    paths = ssl.get_default_verify_paths()
+    if (paths.cafile and os.path.isfile(paths.cafile)) or (paths.capath and os.path.isdir(paths.capath)
+                                                           and any(os.scandir(paths.capath))):
+        return
+    try:
+        import certifi
+    except ImportError:
+        return
+    os.environ["SSL_CERT_FILE"] = certifi.where()
+
+
 def main():
     updater.patch_subprocess()
     updater.cleanup_old()
@@ -622,6 +643,7 @@ def main():
         # sandbox needs for apps without an AppArmor profile, and it would not start at all.
         # The page it shows is this app's own local interface.
         os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+    _use_certifi_on_mac()
     api = Api()
     t = api._theme
     bg = "#1c1c20" if t.get("dark") else "#f6f6f8"

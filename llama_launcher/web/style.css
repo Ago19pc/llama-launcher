@@ -608,3 +608,5 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .mac-gpu p { margin: 0 0 6px; }
 .mac-gpu .mac-limit-small { margin: 6px 0 0; color: var(--fg-muted); }
 .mac-gpu code { font-size: 11.5px; user-select: all; }
+.setup-actions { display: flex; gap: 8px; }
+.setup-actions .btn.big { margin-top: 8px; }

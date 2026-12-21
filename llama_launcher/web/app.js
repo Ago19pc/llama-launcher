@@ -154,25 +154,58 @@ async function refresh() {
 }
 
 /* ================================================================= setup */
-function showSetup() {
+let reconfiguring = false;   // the setup screen was reopened from Tools, the app is already running
+
+function showSetup(current = null) {
+  reconfiguring = !!current;
+  const v = current || S.guess;
   $("#app").hidden = true;
   $("#setup").hidden = false;
-  $("#setup-llama").value = S.guess.llama_cpp_dir;
-  $("#setup-binary").value = S.guess.server_binary;
-  $("#setup-models").value = S.guess.models_dir;
+  $("#setup-error").hidden = true;
+  $("#setup-title").textContent = reconfiguring ? "Folders" : "Welcome to Llama Launcher";
+  $("#setup-intro").textContent = reconfiguring
+    ? "Change where llama.cpp and your models live. Your models and configurations are kept."
+    : "Tell me where llama.cpp and your models live. You can change this later from 🧰 Tools.";
+  $("#btn-setup-done").textContent = reconfiguring ? "Save" : "Let's go";
+  $("#btn-setup-cancel").hidden = !reconfiguring;
+  $("#setup-llama").value = v.llama_cpp_dir;
+  $("#setup-binary").value = v.server_binary;
+  $("#setup-models").value = v.models_dir;
   loadSetupBuilds();
 }
 
-$("#btn-setup-done").addEventListener("click", async () => {
-  const r = await api().complete_setup($("#setup-llama").value, $("#setup-binary").value, $("#setup-models").value);
-  if (!r.ok) { $("#setup-error").textContent = r.error; $("#setup-error").hidden = false; return; }
-  $("#setup").hidden = true;
+// after the setup screen: first run starts the loops, a reconfigure just reloads
+async function leaveSetup() {
+  if (reconfiguring) {
+    reconfiguring = false;
+    showApp();
+    await refresh();
+    return;
+  }
   S = await api().get_state();
   showApp();
   poll();
   setInterval(poll, 1000);
   pollMetrics();
   setInterval(pollMetrics, 1000);
+}
+
+$("#btn-setup-done").addEventListener("click", async () => {
+  const r = await api().complete_setup($("#setup-llama").value, $("#setup-binary").value, $("#setup-models").value);
+  if (!r.ok) { $("#setup-error").textContent = r.error; $("#setup-error").hidden = false; return; }
+  const wasReconfiguring = reconfiguring;
+  await leaveSetup();
+  if (wasReconfiguring) toast("Folders saved");
+});
+
+$("#btn-setup-cancel").addEventListener("click", () => { reconfiguring = false; showApp(); });
+
+$("#btn-reconfigure").addEventListener("click", () => {
+  $("#dlg-tools").close();
+  const m = S.models;
+  showSetup({ llama_cpp_dir: m.llama_cpp_dir || S.guess.llama_cpp_dir,
+              server_binary: m.server_binary || S.guess.server_binary,
+              models_dir: m.models_dir || S.guess.models_dir });
 });
 
 $$("[data-browse]").forEach(b => b.addEventListener("click", async () => {
@@ -1344,6 +1377,7 @@ async function openTools() {
   $("#tool-llama-status").textContent = "Checking…";
   $("#tool-oc-status").textContent = "Checking…";
   $("#tool-app-status").textContent = "Checking…";
+  $("#tool-folders-status").innerHTML = `llama.cpp: ${esc(S.models.llama_cpp_dir || "–")}<br>Models: ${esc(S.models.models_dir || "–")}`;
   renderLauncher();
   $("#tool-llama-builds").innerHTML = `<div class="hf-loading">Looking for the latest llama.cpp release…</div>`;
   const [t, o] = await Promise.all([api().tools_state(), api().llama_options()]);
@@ -1436,24 +1470,34 @@ $("#btn-connect-oc").addEventListener("click", async () => {
 });
 
 /* first-run: download llama.cpp instead of pointing at a build */
+let setupBuildsFailed = false;
 async function loadSetupBuilds() {
-  const sel = $("#setup-build");
+  const sel = $("#setup-build"), btn = $("#btn-setup-download"), err = $("#setup-build-error");
+  sel.innerHTML = "<option>Checking your hardware…</option>";
+  btn.disabled = true;
+  btn.textContent = "⬇ Download for me";
+  err.hidden = true;
   const o = await api().llama_options();
-  if (!o.ok) { sel.innerHTML = `<option>⚠ ${esc(o.error)}</option>`; return; }
+  setupBuildsFailed = !o.ok || !o.options.length;
+  if (setupBuildsFailed) {
+    // say why, and let the user try again instead of leaving a grey button
+    sel.innerHTML = "<option>Couldn't get the list of builds</option>";
+    err.textContent = "⚠ " + (o.ok ? "The latest llama.cpp release has no build for this computer." : o.error);
+    err.hidden = false;
+    btn.textContent = "↻ Try again";
+    btn.disabled = false;
+    return;
+  }
   sel.innerHTML = o.options.map(b => `<option value="${esc(b.id)}" ${b.usable ? "" : "disabled"} ${b.recommended ? "selected" : ""}>
     ${esc(b.label)} · ${fmtSize(b.size)}${b.recommended ? " (recommended)" : ""}</option>`).join("");
-  $("#btn-setup-download").disabled = false;
+  btn.disabled = false;
 }
 
 $("#btn-setup-download").addEventListener("click", async () => {
+  if (setupBuildsFailed) return loadSetupBuilds();
   const r = await api().setup_with_download($("#setup-models").value, $("#setup-build").value);
   if (!r.ok) { $("#setup-error").textContent = r.error; $("#setup-error").hidden = false; return; }
-  S = await api().get_state();
-  showApp();
-  poll();
-  setInterval(poll, 1000);
-  pollMetrics();
-  setInterval(pollMetrics, 1000);
+  await leaveSetup();
   toast("Downloading llama.cpp… you can add models meanwhile");
 });
 
