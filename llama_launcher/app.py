@@ -87,6 +87,7 @@ class Api:
             "opencode": terminal.find_opencode() or (terminal.find_opencode_desktop() or [None])[0],
             "recent_folders": [f for f in st.get("recent_folders", []) if Path(f).is_dir()],
             "last": st.get("last", {}),
+            "ui": st.get("ui", {}),
             "platform": sys.platform,
         }
 
@@ -107,6 +108,18 @@ class Api:
         st["last"] = last
         config.save_state(st)
         return _ok()
+
+    def ui_pref(self, key, value=None):
+        """Small interface preferences (panel width...), kept in state.json across restarts."""
+        st = config.load_state()
+        prefs = st.setdefault("ui", {})
+        if value is not None:
+            if value == "":
+                prefs.pop(key, None)
+            else:
+                prefs[key] = value
+            config.save_state(st)
+        return _ok(value=prefs.get(key))
 
     def get_image(self, path):
         """Return an image file as a data: URL."""

@@ -128,6 +128,7 @@ function fitInfo(size) {
 async function init() {
   S = await api().get_state();
   applyTheme(S.theme);
+  if (window.applySideWidth) applySideWidth((S.ui || {})["side-width"]);
   if (S.setup_needed) return showSetup();
   showApp();
   const last = S.last || {};
@@ -689,6 +690,9 @@ function memTotals(m) {
   return { unif, ramTotal, ramUsed, vramTotal, vramUsed, hasVram: !unif && vramTotal > 0 };
 }
 
+// "6.2 GB VRAM + 540 MB RAM (approx.)" -> pieces that only wrap between each other
+const sizeParts = t => esc(t).split(/ (?=\+ |\(approx)/).map(p => `<span>${p}</span>`).join(" ");
+
 function renderMemory() {
   const panel = $("#mem-panel");
   if (!panel) return;
@@ -777,7 +781,7 @@ function renderMemory() {
         place = `<span class="place" title="${esc(mv.title)}"><button type="button" data-mv="${e.id}" data-to="gpu" class="${onG ? "on" : ""}">GPU</button><button type="button" data-mv="${e.id}" data-to="ram" class="${onR ? "on" : ""}">RAM</button></span>`;
       }
       return `<li><span class="dot ${e.id === "other" ? "other" : ""}" style="${e.id === "other" ? "" : `background:${MEM_COLORS[e.id] || "#888"}`}"></span>
-        <span class="name">${esc(e.label)}</span><span class="size">${esc(e.size)}</span>${place}</li>`;
+        <span class="name" title="${esc(e.label)}">${esc(e.label)}</span><span class="size">${sizeParts(e.size)}</span>${place}</li>`;
     }).join("");
   $("#mem-src").textContent = running ? "measured now · stop to estimate new settings" : src;
   const note = !running && memEstimate && memEstimate.note ? memEstimate.note : "";
@@ -2186,3 +2190,40 @@ document.addEventListener("keydown", e => {
 });
 
 $("#vp-barge").addEventListener("change", e => api().voice_barge(e.target.checked));
+
+
+/* ============================================================ panel width */
+(() => {
+  const split = $("#side-split"), layout = $(".layout");
+  const KEY = "side-width";
+  const clampW = w => Math.max(340, Math.min(w, Math.round(window.innerWidth * 0.6), 900));
+  const apply = w => { if (w) layout.style.setProperty("--side-w", clampW(w) + "px"); else layout.style.removeProperty("--side-w"); };
+  let saved = 0;
+  window.applySideWidth = w => { saved = +w || 0; apply(saved); };   // from state.json, set in init()
+  let startX = 0, startW = 0;
+  split.addEventListener("pointerdown", e => {
+    startX = e.clientX; startW = $(".panel").getBoundingClientRect().width;
+    split.setPointerCapture(e.pointerId); split.classList.add("dragging"); document.body.classList.add("resizing");
+  });
+  split.addEventListener("pointermove", e => {
+    if (!split.classList.contains("dragging")) return;
+    apply(startW + (startX - e.clientX));
+  });
+  const end = () => {
+    if (!split.classList.contains("dragging")) return;
+    split.classList.remove("dragging"); document.body.classList.remove("resizing");
+    saved = Math.round($(".panel").getBoundingClientRect().width);
+    api().ui_pref(KEY, saved);
+    if (currentView === "monitor" && lastMetrics) renderMonitor(lastMetrics);
+  };
+  split.addEventListener("pointerup", end);
+  split.addEventListener("lostpointercapture", end);
+  split.addEventListener("dblclick", () => { saved = 0; api().ui_pref(KEY, ""); apply(0); });
+  split.addEventListener("keydown", e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const w = $(".panel").getBoundingClientRect().width + (e.key === "ArrowLeft" ? 24 : -24);
+    saved = clampW(w); apply(saved); api().ui_pref(KEY, saved);
+  });
+  window.addEventListener("resize", () => apply(saved));
+})();
