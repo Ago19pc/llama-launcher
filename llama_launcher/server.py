@@ -109,12 +109,72 @@ def apple_silicon() -> bool:
     return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
 
 
+# ------------------------------------------------- Apple Silicon GPU memory limit
+# macOS lets Metal wire only part of the unified memory: about 2/3 of the RAM up to 36 GB,
+# 3/4 above. "sudo sysctl iogpu.wired_limit_mb=N" raises it until the next restart;
+# a LaunchDaemon that runs the same command at boot makes it stick.
+
+WIRED_KEY = "iogpu.wired_limit_mb"
+MAC_MIN_FREE_MIB = 2048          # never leave macOS less than this
+MAC_LIMIT_LABEL = "io.github.ago19pc.llamalauncher.gpu-memory"
+MAC_LIMIT_PLIST = Path("/Library/LaunchDaemons") / f"{MAC_LIMIT_LABEL}.plist"
+
+
+def mac_default_gpu_mib(ram_mib: int) -> int:
+    return int(ram_mib * (0.75 if ram_mib > 36 * 1024 else 2 / 3))
+
+
+def mac_suggested_gpu_mib(ram_mib: int) -> int:
+    """Leave macOS and a few apps 20% of the RAM, at least 4 GB."""
+    return max(mac_default_gpu_mib(ram_mib), ram_mib - max(4096, int(ram_mib * 0.2)))
+
+
+def _applescript_quote(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def set_mac_gpu_limit(mib: int, persist: bool) -> None:
+    """Set iogpu.wired_limit_mb (0 = back to the macOS default). macOS asks for the password."""
+    if not apple_silicon():
+        raise RuntimeError("This only applies to Macs with Apple Silicon")
+    if _sysctl(WIRED_KEY) == "":
+        raise RuntimeError("This macOS has no iogpu.wired_limit_mb setting (it needs macOS 14 Sonoma or later)")
+    ram = int(_sysctl("hw.memsize")) // 2 ** 20
+    mib = int(mib)
+    if mib and not 1024 <= mib <= ram - MAC_MIN_FREE_MIB:
+        raise RuntimeError(f"Choose between 1 and {(ram - MAC_MIN_FREE_MIB) // 1024} GB: "
+                           f"macOS needs at least {MAC_MIN_FREE_MIB // 1024} GB for itself")
+    steps = [f"/usr/sbin/sysctl {WIRED_KEY}={mib}"]
+    tmp = None
+    if persist and mib:
+        import plistlib
+        import tempfile
+        fd, tmp = tempfile.mkstemp(suffix=".plist")
+        with os.fdopen(fd, "wb") as f:
+            plistlib.dump({"Label": MAC_LIMIT_LABEL, "RunAtLoad": True,
+                           "ProgramArguments": ["/usr/sbin/sysctl", f"{WIRED_KEY}={mib}"]}, f)
+        steps.append(f"/usr/bin/install -m 644 -o root -g wheel {shlex.quote(tmp)} {shlex.quote(str(MAC_LIMIT_PLIST))}")
+    else:
+        steps.append(f"/bin/rm -f {shlex.quote(str(MAC_LIMIT_PLIST))}")
+    script = f"do shell script {_applescript_quote(' && '.join(steps))} with administrator privileges"
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=300)
+    finally:
+        if tmp:
+            Path(tmp).unlink(missing_ok=True)
+    if r.returncode != 0:
+        if "-128" in r.stderr:
+            raise RuntimeError("The password prompt was cancelled")
+        raise RuntimeError(r.stderr.strip() or "Changing the limit failed")
+
+
 def detect_gpu() -> dict | None:
     """The GPU llama-server will use and how much memory it can take, in MiB.
 
     NVIDIA: the card's own VRAM. Apple Silicon: the GPU is part of the chip and shares
     the Mac's RAM ("unified memory"); macOS lets Metal wire only part of it, so mem_mib
     is that budget (what llama.cpp calls recommendedMaxWorkingSetSize), and ram_mib the whole RAM.
+    llama-server reads the budget when it starts, so a new limit needs a server restart.
     """
     smi = shutil.which("nvidia-smi")
     if smi:
@@ -133,13 +193,15 @@ def detect_gpu() -> dict | None:
             ram = int(_sysctl("hw.memsize")) // 2 ** 20
         except ValueError:
             return None
-        wired = _sysctl("iogpu.wired_limit_mb")     # set by the user with sudo sysctl; 0 = macOS default
-        if wired.isdigit() and int(wired) > 0:
-            budget = min(int(wired), ram)
-        else:   # macOS default: about 2/3 of RAM up to 36 GB, 3/4 above
-            budget = int(ram * (0.75 if ram > 36 * 1024 else 2 / 3))
+        wired = _sysctl(WIRED_KEY)     # set with sudo sysctl; 0 = macOS default
+        default = mac_default_gpu_mib(ram)
+        limit = int(wired) if wired.isdigit() else 0
+        budget = min(limit, ram) if limit > 0 else default
         chip = _sysctl("machdep.cpu.brand_string") or "Apple Silicon"
-        return {"kind": "apple", "name": chip, "mem_mib": budget, "ram_mib": ram, "unified": True}
+        return {"kind": "apple", "name": chip, "mem_mib": budget, "ram_mib": ram, "unified": True,
+                "default_mib": default, "custom_limit": limit > 0, "limit_supported": wired != "",
+                "suggest_mib": mac_suggested_gpu_mib(ram), "max_mib": ram - MAC_MIN_FREE_MIB,
+                "limit_persisted": MAC_LIMIT_PLIST.is_file()}
     return None
 
 

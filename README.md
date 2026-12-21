@@ -53,6 +53,23 @@ macOS lets the GPU use about two thirds of the RAM (three quarters above 36 GB):
 instead of VRAM, ignores the options that only move data between RAM and VRAM ("Keep KV cache in RAM",
 "Run projector on GPU") and reads GPU load and memory without needing your password. Intel Macs aren't supported.
 
+**Give the GPU more memory on a Mac.** By default macOS lets the GPU use only about **two thirds of the RAM**
+(three quarters above 36 GB): on a 16 GB Mac that's about 10.7 GB, on 24 GB about 16 GB. You can raise it so
+bigger models or longer contexts fit. In the app: **Context & memory → GPU memory limit**, type the GB and
+click **Apply** (macOS asks for your password). Turn on **Keep after a restart** to make it permanent; **Back to
+macOS default** undoes it. Or in Terminal (the number is in MB, here 12 GB):
+
+```sh
+sudo sysctl iogpu.wired_limit_mb=12288   # until the next restart
+sudo sysctl iogpu.wired_limit_mb=0       # back to the default
+```
+
+Leave macOS at least 4 GB (about 20% of the RAM on bigger Macs), or it may slow down or freeze when memory runs
+out. The app suggests a safe value and won't go past RAM minus 2 GB. Restart the model after changing it:
+llama-server reads the limit when it starts. It needs macOS 14 Sonoma or later. "Keep after a restart" installs
+a small system job (`/Library/LaunchDaemons/io.github.ago19pc.llamalauncher.gpu-memory.plist`) that sets the
+same value at every boot.
+
 ### Or run it from source
 
 You install Python and Llama Launcher yourself. Settings then stay inside the project folder, and

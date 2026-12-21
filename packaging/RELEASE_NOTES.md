@@ -11,6 +11,13 @@ No Python needed. Then open **🧰 Tools** in the app to download llama.cpp and 
 
 `SHA256SUMS.txt` has the checksums of every file.
 
+## What's new in 0.2.1
+
+- **Macs with Apple Silicon**: the app knows the GPU shares the Mac's memory. It shows the chip and how much of the RAM the GPU may use instead of VRAM, hides the RAM/VRAM options that don't apply there, and shows GPU load and memory in the monitor.
+- **More GPU memory on a Mac**: macOS lets the GPU use only about two thirds of the RAM. Context & memory → GPU memory limit raises it (asks for your password), optionally for good; the README has the Terminal command too.
+- The "Use all layers" tip counts the vision projector and leaves a safety margin, so it no longer suggests settings that run out of GPU memory.
+- Clearer steps to open the Mac app the first time on macOS 15.
+
 ## What's new in 0.2.0
 
 - Ready-to-run downloads for Windows, macOS and Linux (.deb and AppImage).

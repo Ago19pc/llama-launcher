@@ -89,6 +89,18 @@ class Api:
             "platform": sys.platform,
         }
 
+    def set_gpu_limit(self, mib, persist=False):
+        """Apple Silicon: change how much of the RAM the GPU may use (0 = macOS default)."""
+        try:
+            server.set_mac_gpu_limit(int(mib), bool(persist))
+        except Exception as e:
+            return _err(e)
+        self._gpu = server.detect_gpu()
+        self._vram = self._gpu["mem_mib"] if self._gpu else None
+        if isinstance(self._monitor.gpu, metrics.AppleGpu):
+            self._monitor.gpu.info = self._gpu
+        return _ok(gpu=self._gpu)
+
     def remember(self, last):
         st = config.load_state()
         st["last"] = last

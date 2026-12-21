@@ -222,9 +222,22 @@
               </label>
               <label>Parallel slots <input type="number" name="parallel" min="1" max="64"></label>
             </div>
-            <p class="field-tip" id="unified-note" hidden>🍎 On Apple Silicon the GPU is part of the chip and shares
-              the Mac's memory with the CPU, so there's no separate VRAM: options that move things between RAM and
-              VRAM don't apply here and are hidden.</p>
+            <div class="field-tip mac-gpu" id="unified-note" hidden>
+              <p>🍎 On Apple Silicon the GPU is part of the chip and shares the Mac's memory with the CPU, so there's
+                no separate VRAM: options that move things between RAM and VRAM don't apply here and are hidden.</p>
+              <p id="mac-limit-text"></p>
+              <div id="mac-limit-box">
+                <div class="row">
+                  <label>GPU memory limit (GB) <input type="number" id="mac-limit" min="1" step="1"></label>
+                  <label class="switch-row small"><span>Keep after a restart</span>
+                    <input type="checkbox" id="mac-limit-persist" class="switch"></label>
+                </div>
+                <button type="button" class="btn small primary" id="btn-mac-limit">Apply (asks for your password)</button>
+                <button type="button" class="btn small ghost" id="btn-mac-limit-reset">Back to macOS default</button>
+                <p class="mac-limit-small">Same as running <code id="mac-limit-cmd"></code> in Terminal.
+                  Restart the model afterwards: llama-server reads the limit when it starts.</p>
+              </div>
+            </div>
             <label class="switch-row small" id="nkvo-row">
               <span>Keep KV cache in RAM <small>(-nkvo, frees VRAM)</small></span>
               <input type="checkbox" name="no_kv_offload" class="switch">

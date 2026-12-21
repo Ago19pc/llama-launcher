@@ -212,7 +212,59 @@ function applyPlatformFields() {
   $("#nkvo-row").hidden = mac;
   $("#fit-target-label").title = mac ? "Memory to leave free for macOS and your other apps, in MiB"
                                      : "VRAM to leave free per GPU, in MiB";
+  if (mac) renderMacLimit();
 }
+
+/* Apple Silicon: macOS lets the GPU wire only about 2/3 of the RAM (3/4 above 36 GB).
+   "sudo sysctl iogpu.wired_limit_mb=N" raises it; the app runs it with the system password prompt. */
+const gb = mib => Math.round(mib / 1024);
+function renderMacLimit() {
+  const g = S.gpu;
+  const text = g.custom_limit
+    ? `The GPU may use ${gb(g.mem_mib)} of your ${gb(g.ram_mib)} GB (raised from the macOS default of about ${gb(g.default_mib)} GB${g.limit_persisted ? ", kept after restarts" : ", until the next restart"}).`
+    : `By default macOS lets the GPU use only about ${gb(g.default_mib)} of your ${gb(g.ram_mib)} GB (two thirds; three quarters above 36 GB). `
+      + (g.suggest_mib > g.default_mib
+        ? `You can raise it so bigger models or longer contexts fit: about ${gb(g.suggest_mib)} GB leaves enough for macOS and a few apps.`
+        : `With this much RAM there's little room to raise it: macOS needs the rest, so the default is the safe choice.`);
+  $("#mac-limit-text").textContent = text;
+  $("#mac-limit-box").hidden = !g.limit_supported;
+  if (!g.limit_supported) {
+    $("#mac-limit-text").textContent += " Changing it needs macOS 14 Sonoma or later.";
+    return;
+  }
+  const input = $("#mac-limit");
+  input.max = gb(g.max_mib);
+  if (!input.value) input.value = gb(g.custom_limit ? g.mem_mib : g.suggest_mib);
+  if (!$("#mac-limit-persist").dataset.touched) $("#mac-limit-persist").checked = g.limit_persisted;
+  $("#btn-mac-limit-reset").hidden = !g.custom_limit;
+  updateMacLimitCmd();
+}
+function updateMacLimitCmd() {
+  $("#mac-limit-cmd").textContent = `sudo sysctl iogpu.wired_limit_mb=${(Number($("#mac-limit").value) || 0) * 1024}`;
+}
+async function applyMacLimit(mib) {
+  const r = await api().set_gpu_limit(mib, $("#mac-limit-persist").checked);
+  if (!r.ok) return toast(r.error, true);
+  S.gpu = r.gpu; S.vram_mib = r.gpu.mem_mib;
+  $("#mac-limit").value = "";
+  renderAll();
+  updateNglTip();
+  const running = lastState && !["stopped", "crashed"].includes(lastState.state);
+  toast(mib ? `The GPU may now use ${gb(r.gpu.mem_mib)} GB.${running ? " Restart the model to use it." : ""}`
+            : "Back to the macOS default.");
+}
+// these controls change the Mac, not the configuration: keep them out of the form's change tracking
+$("#mac-limit-box").addEventListener("input", e => {
+  e.stopPropagation();
+  if (e.target.id === "mac-limit-persist") e.target.dataset.touched = "1";
+  updateMacLimitCmd();
+});
+$("#btn-mac-limit").addEventListener("click", () => {
+  const v = Number($("#mac-limit").value);
+  if (!v) return toast("Enter how many GB the GPU may use", true);
+  applyMacLimit(v * 1024);
+});
+$("#btn-mac-limit-reset").addEventListener("click", () => applyMacLimit(0));
 
 function renderBanner() {
   const problems = [];
