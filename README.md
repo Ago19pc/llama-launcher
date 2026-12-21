@@ -26,27 +26,91 @@ Pick a model from a gallery, choose or tweak a configuration, press **Start**, a
 - Light/dark mode and accent color follow your system, live (Linux, Windows, macOS)
 - Everything is plain JSON you can edit by hand, or with the **＋** buttons in the app
 
-## Requirements
+## Install
 
-- Python 3.10+
-- A built llama.cpp (`llama-server`)
-- Linux: GTK + WebKit Python bindings (`sudo apt install python3-gi gir1.2-webkit2-4.1` on Ubuntu/Debian)
-- Windows/macOS: nothing extra (uses Edge WebView2 / WebKit)
+You only install Python and Llama Launcher yourself. The app downloads everything else for you:
+llama.cpp, OpenCode and the models.
 
-## Run
+### 1. Install Python 3.10 or newer (and, on Linux, the window libraries)
+
+| System | What to do |
+|---|---|
+| **Ubuntu / Debian / Mint** | `sudo apt install python3 python3-venv python3-gi gir1.2-webkit2-4.1` |
+| **Fedora** | `sudo dnf install python3 python3-gobject webkit2gtk4.1` |
+| **Arch / Manjaro** | `sudo pacman -S python python-gobject webkit2gtk-4.1` |
+| **macOS** | Python 3 comes with the Xcode command line tools (`xcode-select --install`), or install it from [python.org](https://www.python.org/downloads/) |
+| **Windows 10/11** | Install Python from [python.org](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"** in the installer |
+
+**For GPU speed:** NVIDIA cards need the normal NVIDIA driver (nothing else: the CUDA libraries come with
+the llama.cpp build the app downloads). AMD and Intel GPUs work through Vulkan with their usual drivers.
+
+### 2. Download Llama Launcher
+
+Either click **Code → Download ZIP** on GitHub and unzip it, or:
 
 ```sh
-git clone <this repo> llama-launcher
-cd llama-launcher
-./llama-launcher              # Linux/macOS; Windows: llama-launcher.bat
+git clone https://github.com/Ago19pc/llama-launcher.git
 ```
 
-The first run creates a `.venv` and installs [pywebview](https://pywebview.flowrl.com).
-On Linux, `./install-desktop-entry.sh` adds Llama Launcher to your applications menu.
+### 3. Start it
 
-On first launch you're asked where llama.cpp and your models folder are, or Llama Launcher downloads a
-ready-made llama.cpp build for you (into `engines/` inside the project folder). Then download models from
-Hugging Face in the app, and press Start. Nothing else to install.
+| System | How |
+|---|---|
+| Linux / macOS | in the folder, run `./llama-launcher` |
+| Windows | double-click `llama-launcher.bat` |
+
+The first start takes a minute: it creates its own Python environment in `.venv` and installs
+[pywebview](https://pywebview.flowrl.com) and psutil. On Linux, run `./install-desktop-entry.sh` once to add
+Llama Launcher to your app menu, so you can start it like any other app.
+
+## First-time setup in the app
+
+1. **llama.cpp**: on the welcome screen, choose the models folder, then press **⬇ Download for me**.
+   The app checks your hardware and picks the right build (NVIDIA CUDA matched to your driver, Vulkan for
+   AMD/Intel, Metal on Apple Silicon, or CPU). It goes into `engines/` inside the Llama Launcher folder,
+   and nothing is installed system-wide. Already have llama.cpp? Point the app at it instead.
+   Later, a red dot on the **🧰** button tells you when a newer llama.cpp is out; update from there.
+2. **Models**: press **⬇ Download from Hugging Face**, search a model, pick a size that fits (the app shows
+   which ones fit your GPU), and optionally tick its vision projector and assistant model. Downloads resume
+   if interrupted and appear in the gallery when done.
+3. **OpenCode** (optional, a coding agent): open **🧰 Tools** and install the **desktop app**, the
+   **terminal version**, or both. Then press **Connect OpenCode to Llama Launcher** so OpenCode uses your
+   local model. Don't need it? The app has its own **Chat** tab.
+4. Pick a model, press **▶ Start**, and chat in the **Chat** tab or press **OpenCode**. When you open OpenCode
+   you choose **🖥 App** or **⌨ Terminal**.
+
+## Recommended setup: Gemma 4 12B with token prediction and vision (8 GB VRAM)
+
+This is what the author runs every day on a laptop **RTX 4070 with 8 GB of VRAM**: around **36–39
+tokens/s**, with image understanding and a 64k context.
+
+**Download** (all three files are in one repo): in **⬇ Download from Hugging Face**, search
+`unsloth/gemma-4-12b-it-qat-GGUF` and pick:
+
+| File | What it is | Size |
+|---|---|---|
+| `gemma-4-12B-it-qat-UD-Q4_K_XL.gguf` | the model | 6.7 GB |
+| `mmproj-F16.gguf` (Vision projector) | lets Gemma see images you attach in Chat | 175 MB |
+| `MTP/mtp-gemma-4-12B-it-Q8_0.gguf` (Assistant) | small helper that predicts the next tokens, so answers come out faster | 465 MB |
+
+The app links all three together automatically. (The author's assistant file is the same Q8_0 MTP head from `Janvitos/gemma-4-12B-it-qat-assistant-MTP-Q8_0-GGUF`; either one works.) **Settings**: select the model and set these, then
+**＋ Save configuration** so it's one click next time:
+
+| Setting | Value | Why |
+|---|---|---|
+| Assistant (speculative decoding) | **on**, type `draft-mtp`, draft tokens **4**, min prob **0.75** | Gemma's MTP head guesses tokens ahead; about 70% are accepted, which gives a big speed-up |
+| Vision | **on**, projector on GPU | image input in Chat (turn the projector to CPU if you run out of memory) |
+| Context size | **65536** | long chats and coding sessions |
+| GPU layers | **all** | auto-fit is cautious when an assistant model is loaded and keeps layers on the CPU (about 25% slower) |
+| Keep KV cache in RAM | **on** | the 64k context lives in system RAM, so the whole model fits in 8 GB |
+| KV cache K / V | **q8_0 / q8_0** | halves the memory of the context with no visible quality loss |
+| Flash attention | **on** | |
+| Sampling | temp **1.0**, top-p **0.95**, top-k **64** | Google's recommended values for Gemma |
+| Port / alias | **8080** / `gemma` | what OpenCode connects to |
+
+With everything on, VRAM use is about **7.4–7.8 of 8 GB**. On a card with less memory, pick a smaller
+quantization, leave GPU layers on **auto**, or turn vision off when you don't need it. With more memory
+(12 GB+), you can turn off "Keep KV cache in RAM" for faster long prompts.
 
 ## Config files
 
