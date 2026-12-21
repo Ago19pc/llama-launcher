@@ -16,7 +16,7 @@ from pathlib import Path
 
 import webview
 
-from . import chat, config, hf, installer, metrics, server, terminal, theme
+from . import __version__, chat, config, hf, installer, metrics, server, terminal, theme, updater
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -226,10 +226,12 @@ class Api:
             return self._finish_llama(job)
         if kind == "opencode":
             return self._finish_opencode(job)
+        if kind == "launcher":
+            return self._finish_launcher(job)
         return self._register_download(job)
 
     # ------------------------------------------------------ tools: llama.cpp
-    ENGINES = config.PROJECT_DIR / "engines"
+    ENGINES = config.data_dir() / "engines"
 
     def tools_state(self):
         models = config.load_models() if not config.setup_needed() else {}
@@ -251,7 +253,13 @@ class Api:
 
     def check_updates(self):
         """Newer llama.cpp / OpenCode releases than the installed ones, if any."""
-        out = {"llama": None, "opencode": None}
+        out = {"llama": None, "opencode": None, "launcher": None}
+        try:
+            u = updater.check()
+            if u["newer"]:
+                out["launcher"] = u["latest"]
+        except Exception:
+            pass
         try:
             t = self.tools_state()
             if t["llama"]["managed"] and t["llama"]["engine"]:
@@ -267,6 +275,63 @@ class Api:
         except Exception:
             pass
         return out
+
+    # ------------------------------------------------- tools: Llama Launcher
+    def launcher_info(self):
+        info = {"current": __version__, "kind": updater.install_kind(),
+                "config_dir": str(config.config_dir()), "data_dir": str(config.data_dir())}
+        try:
+            info.update(updater.check())
+            info["ok"] = True
+        except Exception as e:
+            info.update(ok=False, error=str(e), page=updater.RELEASES_PAGE)
+        return info
+
+    def update_launcher(self):
+        """Download and install the newest release (git copies just pull)."""
+        try:
+            u = updater.check()
+            if not u["newer"]:
+                raise RuntimeError("Already up to date")
+            if u["kind"] == "git":
+                updater.git_pull()
+                return _ok(done=True, restart=True)
+            if not u["can_update"]:
+                raise RuntimeError("This copy can't update itself; download the new version from GitHub")
+            a = u["asset"]
+            label = f"Llama Launcher {u['latest']}"
+            job = self._downloads.start_urls(
+                [a], config.data_dir() / "updates" / u["latest"],
+                extra={"kind": "launcher", "file": a["name"], "update_kind": u["kind"],
+                       "version": u["latest"], "label": label}, label=label)
+            return _ok(id=job)
+        except Exception as e:
+            return _err(e)
+
+    def _finish_launcher(self, job):
+        x = job["extra"]
+        f = Path(job["dest"]) / x["file"]
+        if not updater.bundled_extract_ok(f):
+            f.unlink(missing_ok=True)
+            raise RuntimeError("The downloaded file looks damaged; try again")
+        path = updater.apply(x["update_kind"], f)
+        shutil.rmtree(Path(job["dest"]), ignore_errors=True)
+        return {"path": path, "version": x["version"], "restart": True}
+
+    def restart_app(self):
+        """Start the new version and close this window (stops a running model)."""
+        try:
+            updater.restart()
+        except Exception as e:
+            return _err(e)
+        threading.Timer(0.3, lambda: self._window and self._window.destroy()).start()
+        return _ok()
+
+    def open_url(self, url):
+        import webbrowser
+        if str(url).startswith("https://github.com/"):
+            webbrowser.open(url)
+        return _ok()
 
     def llama_options(self):
         try:
@@ -527,7 +592,22 @@ class Api:
                         pass
 
 
+def _userns_restricted() -> bool:
+    try:
+        return Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
 def main():
+    updater.patch_subprocess()
+    updater.cleanup_old()
+    frozen_linux = getattr(sys, "frozen", False) and sys.platform.startswith("linux")
+    if frozen_linux and _userns_restricted():
+        # The AppImage ships Qt's web engine. Ubuntu 23.10+ blocks the user namespaces its
+        # sandbox needs for apps without an AppArmor profile, and it would not start at all.
+        # The page it shows is this app's own local interface.
+        os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
     api = Api()
     t = api._theme
     bg = "#1c1c20" if t.get("dark") else "#f6f6f8"
@@ -543,6 +623,7 @@ def main():
     window.events.closing += on_closing
     threading.Thread(target=api._watch_theme, daemon=True).start()
     webview.start(debug=bool(os.environ.get("LLAMA_LAUNCHER_DEBUG")),
+                  gui="qt" if frozen_linux else None,
                   icon=str(Path(__file__).resolve().parent / "icon.svg"))
 
 

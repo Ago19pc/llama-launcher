@@ -389,13 +389,96 @@ $("#btn-ngl-all").addEventListener("click", () => {
   toast("GPU layers set to all. Save the configuration to keep it.");
 });
 
+let restartPending = false;   // a Llama Launcher update is installed and waits for a restart
+let toastedUpdates = "";
 async function checkUpdates() {
   const u = await api().check_updates();
-  const items = [u.llama && `llama.cpp ${u.llama}`, u.opencode && `OpenCode ${u.opencode}`].filter(Boolean);
+  const items = [u.launcher && `Llama Launcher ${u.launcher}`, u.llama && `llama.cpp ${u.llama}`,
+    u.opencode && `OpenCode ${u.opencode}`].filter(Boolean);
   const btn = $("#btn-tools");
-  btn.classList.toggle("has-update", items.length > 0);
-  btn.title = items.length ? `Updates available: ${items.join(", ")}` : "Tools: install or update llama.cpp and OpenCode";
-  if (items.length) toast(`Update available: ${items.join(" and ")}. Open 🧰 Tools to install.`);
+  const show = items.length > 0 || restartPending;
+  btn.classList.toggle("has-update", show);
+  btn.title = restartPending ? "Restart Llama Launcher to finish the update"
+    : items.length ? `Updates available: ${items.join(", ")}` : "Tools: update Llama Launcher, llama.cpp and OpenCode";
+  const key = items.join();
+  if (items.length && !restartPending && key !== toastedUpdates) {
+    toastedUpdates = key;
+    toast(`Update available: ${items.join(" and ")}. Open 🧰 Tools to install.`);
+  }
+}
+
+const KIND_NOTE = {
+  appimage: "AppImage", exe: "Windows app", macapp: "Mac app", deb: "installed package (.deb)",
+  git: "git copy", source: "source copy",
+};
+let launcherInfo = null;
+async function renderLauncher() {
+  const st = $("#tool-app-status"), note = $("#tool-app-note"), up = $("#btn-app-update"), notes = $("#btn-app-notes");
+  const i = launcherInfo = await api().launcher_info();
+  const where = KIND_NOTE[i.kind] || i.kind;
+  st.textContent = `Version ${i.current} · ${where}`;
+  st.title = `Settings: ${i.config_dir}\nDownloads: ${i.data_dir}`;
+  note.hidden = true;
+  up.hidden = false;
+  notes.hidden = !(i.ok && i.latest);
+  up.disabled = false;
+  up.className = "btn primary";
+  if (restartPending) {
+    up.textContent = "Restart to finish";
+    note.textContent = "The new version is installed. Restarting stops a running model.";
+    note.hidden = false;
+    return;
+  }
+  if (!i.ok) {
+    up.hidden = true;
+    note.textContent = `⚠ Couldn't check for updates: ${i.error}`;
+    note.hidden = false;
+    return;
+  }
+  if (!i.newer) {
+    up.textContent = "Up to date";
+    up.disabled = true;
+    up.className = "btn ghost";
+    return;
+  }
+  st.textContent += ` · ${i.latest} is available`;
+  if (i.can_update) {
+    up.textContent = i.kind === "git" ? `Update to ${i.latest} (git pull)` : `Update to ${i.latest}`;
+    if (i.asset) { note.textContent = `Downloads ${fmtSize(i.asset.size)}, replaces this copy, then asks to restart.`; note.hidden = false; }
+  } else {
+    up.textContent = "Open download page";
+    note.textContent = i.kind === "source"
+      ? "This copy was downloaded as a ZIP; get the new version from GitHub."
+      : "This copy can't replace itself (its folder isn't writable); get the new version from GitHub.";
+    note.hidden = false;
+  }
+}
+
+$("#btn-app-notes").addEventListener("click", () => launcherInfo && api().open_url(launcherInfo.page));
+
+$("#btn-app-update").addEventListener("click", async () => {
+  const i = launcherInfo;
+  if (restartPending) return restartApp();
+  if (!i) return;
+  if (!i.can_update) return api().open_url(i.page);
+  const r = await api().update_launcher();
+  if (!r.ok) return toast(r.error, true);
+  if (r.done) {   // git pull finished right away
+    restartPending = true;
+    renderLauncher();
+    checkUpdates();
+    return;
+  }
+  $("#dlg-tools").close();
+  showView("models");
+  toast(`Downloading Llama Launcher ${i.latest}…`);
+});
+
+async function restartApp() {
+  const running = lastState && !["stopped", "crashed"].includes(lastState.state);
+  if (running && !confirm("Restarting stops the running model. Restart now?")) return;
+  const r = await api().restart_app();
+  if (!r.ok) toast(r.error, true);
 }
 
 function updateCtxWarning() {
@@ -935,7 +1018,7 @@ function renderDownloads(list) {
     const status = {
       downloading: `${fmtBytes(d.done)} of ${fmtBytes(d.total)} · ${pct.toFixed(0)}%${d.speed ? ` · ${fmtRate(d.speed)}` : ""}${eta ? ` · ${eta} left` : ""}`,
       installing: "Unpacking and setting up…",
-      done: d.error ? `⚠ ${d.error}` : ({ llama: "✓ Installed, Llama Launcher now uses it", opencode: "✓ OpenCode installed" }[d.extra.kind] || "✓ Done, added to your models"),
+      done: d.error ? `⚠ ${d.error}` : ({ llama: "✓ Installed, Llama Launcher now uses it", opencode: "✓ OpenCode installed", launcher: "✓ Installed, restart to use it" }[d.extra.kind] || "✓ Done, added to your models"),
       cancelled: `Cancelled at ${pct.toFixed(0)}% (download again to resume)`,
       error: `⚠ ${d.error || "failed"}`,
     }[d.state] || d.state;
@@ -950,7 +1033,11 @@ function renderDownloads(list) {
     box.appendChild(el);
     if (d.state === "done" && !seenDone.has(d.id)) {
       seenDone.add(d.id);
-      if (["llama", "opencode"].includes(d.extra.kind)) checkUpdates();
+      if (d.extra.kind === "launcher" && !d.error) {
+        restartPending = true;
+        if (confirm(`Llama Launcher ${d.extra.version} is installed. Restart now?`)) restartApp();
+      }
+      if (["llama", "opencode", "launcher"].includes(d.extra.kind)) checkUpdates();
       refresh().then(() => { if (d.result && d.result.id && !d.extra.is_assistant && (d.extra.kind || "hf") === "hf") selectModel(d.result.id); });
       toast(`${name} is ready`);
     }
@@ -1178,6 +1265,8 @@ async function openTools() {
   $("#dlg-tools").showModal();
   $("#tool-llama-status").textContent = "Checking…";
   $("#tool-oc-status").textContent = "Checking…";
+  $("#tool-app-status").textContent = "Checking…";
+  renderLauncher();
   $("#tool-llama-builds").innerHTML = `<div class="hf-loading">Looking for the latest llama.cpp release…</div>`;
   const [t, o] = await Promise.all([api().tools_state(), api().llama_options()]);
   renderToolsState(t);

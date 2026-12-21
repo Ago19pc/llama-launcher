@@ -18,14 +18,56 @@ SERVER_BINARY_DEFAULT = "build/bin/llama-server" + (".exe" if os.name == "nt" el
 
 
 PROJECT_DIR = PACKAGE_DIR.parent
+APP_TITLE = "Llama Launcher"
+
+
+def build_info() -> dict:
+    """How this copy was packaged: {"kind": "appimage"|"exe"|"macapp"|"deb"} or {} when run from source.
+
+    The release builds write llama_launcher/_build.json; a git checkout or ZIP has none.
+    """
+    try:
+        return json.loads((PACKAGE_DIR / "_build.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def installed() -> bool:
+    """Packaged builds keep settings in the usual per-user folders; source copies use the project folder."""
+    import sys
+    return bool(getattr(sys, "frozen", False) or build_info().get("kind"))
+
+
+def _user_dirs() -> tuple[Path, Path]:
+    """(config folder, data folder) in the classic place for each OS."""
+    import sys
+    home = Path.home()
+    if os.name == "nt":
+        roaming = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        return roaming / APP_TITLE, local / APP_TITLE
+    if sys.platform == "darwin":
+        d = home / "Library" / "Application Support" / APP_TITLE
+        return d, d
+    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / APP_NAME
+    data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share") / APP_NAME
+    return cfg, data
 
 
 def config_dir() -> Path:
-    """All config files live inside the project folder, in config/."""
+    """Settings: config/ in the project folder, or the OS's config folder for installed builds."""
     override = os.environ.get("LLAMA_LAUNCHER_CONFIG_DIR")
     if override:
         return Path(override).expanduser()
-    return PROJECT_DIR / "config"
+    return _user_dirs()[0] if installed() else PROJECT_DIR / "config"
+
+
+def data_dir() -> Path:
+    """Downloaded programs (engines/): the project folder, or the OS's data folder for installed builds."""
+    override = os.environ.get("LLAMA_LAUNCHER_DATA_DIR")
+    if override:
+        return Path(override).expanduser()
+    return _user_dirs()[1] if installed() else PROJECT_DIR
 
 
 def models_file() -> Path:

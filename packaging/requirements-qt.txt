@@ -1,0 +1,4 @@
+# Linux AppImage only: Qt's web engine, so the AppImage doesn't need GTK/WebKit installed
+QtPy==2.4.3
+PyQt6==6.11.0
+PyQt6-WebEngine==6.11.0

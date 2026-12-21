@@ -4,6 +4,7 @@ A friendly desktop launcher for [llama.cpp](https://github.com/ggml-org/llama.cp
 Pick a model from a gallery, choose or tweak a configuration, press **Start**, and optionally open
 [OpenCode](https://opencode.ai) connected to it. No terminal needed.
 
+- **Ready-to-run downloads** for Windows, macOS and Linux (.deb and AppImage), no Python needed, and **self-updating** from 🧰 Tools
 - **Native desktop app**, not a browser tab: model gallery with cover images, file size and a "fits in VRAM" hint
 - Saved **configurations** (model + assistant + settings), one click to load
 - **First-class assistant models** for speculative decoding (MTP, EAGLE3, simple draft): link a draft model
@@ -28,8 +29,28 @@ Pick a model from a gallery, choose or tweak a configuration, press **Start**, a
 
 ## Install
 
-You only install Python and Llama Launcher yourself. The app downloads everything else for you:
-llama.cpp, OpenCode and the models.
+### Easiest: download the ready-to-run app
+
+Get the file for your computer from the [**latest release**](https://github.com/Ago19pc/llama-launcher/releases/latest).
+No Python needed; the app downloads everything else for you (llama.cpp, OpenCode and the models).
+
+| Your computer | File | How to start it |
+|---|---|---|
+| **Windows 10/11** | `LlamaLauncher-…-windows-x64.exe` | Double-click it. If Windows says "Windows protected your PC", click **More info → Run anyway** (the app isn't signed with a paid certificate). |
+| **Mac (Apple Silicon)** | `LlamaLauncher-…-macos-arm64.zip` | Unzip it and move **Llama Launcher** to Applications. The first time, **right-click → Open** (it isn't notarized by Apple). |
+| **Ubuntu / Debian / Mint** | `llama-launcher_…_all.deb` | Double-click it to install, or `sudo apt install ./llama-launcher_…_all.deb`. It appears in the app grid. |
+| **Any other Linux** | `LlamaLauncher-…-x86_64.AppImage` | Make it executable (right-click → Properties → "Executable as program", or `chmod +x`), then double-click it. |
+
+The app checks for new versions: a red dot on **🧰 Tools** means one is out, and **Update** there installs it
+(the .deb asks for your password).
+
+**For GPU speed:** NVIDIA cards need the normal NVIDIA driver (nothing else: the CUDA libraries come with
+the llama.cpp build the app downloads). AMD and Intel GPUs work through Vulkan with their usual drivers.
+
+### Or run it from source
+
+You install Python and Llama Launcher yourself. Settings then stay inside the project folder, and
+**🧰 Tools → Update** runs `git pull` for you if you cloned it with git.
 
 ### 1. Install Python 3.10 or newer (and, on Linux, the window libraries)
 
@@ -40,9 +61,6 @@ llama.cpp, OpenCode and the models.
 | **Arch / Manjaro** | `sudo pacman -S python python-gobject webkit2gtk-4.1` |
 | **macOS** | Python 3 comes with the Xcode command line tools (`xcode-select --install`), or install it from [python.org](https://www.python.org/downloads/) |
 | **Windows 10/11** | Install Python from [python.org](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"** in the installer |
-
-**For GPU speed:** NVIDIA cards need the normal NVIDIA driver (nothing else: the CUDA libraries come with
-the llama.cpp build the app downloads). AMD and Intel GPUs work through Vulkan with their usual drivers.
 
 ### 2. Download Llama Launcher
 
@@ -114,7 +132,16 @@ quantization, leave GPU layers on **auto**, or turn vision off when you don't ne
 
 ## Config files
 
-All settings live in `config/` inside the project folder (git-ignored, so they stay yours):
+Where your settings live:
+
+| Copy | Settings | Downloaded llama.cpp builds (`engines/`) |
+|---|---|---|
+| Run from source | `config/` in the project folder (git-ignored, so they stay yours) | `engines/` in the project folder |
+| Linux (.deb, AppImage) | `~/.config/llama-launcher/` | `~/.local/share/llama-launcher/` |
+| Windows (.exe) | `%APPDATA%\Llama Launcher\` | `%LOCALAPPDATA%\Llama Launcher\` |
+| macOS (.app) | `~/Library/Application Support/Llama Launcher/` | same folder |
+
+The table below uses the source layout; in the installed apps, `config/` means the settings folder above.
 
 | File | What |
 | --- | --- |
@@ -123,7 +150,7 @@ All settings live in `config/` inside the project folder (git-ignored, so they s
 | `config/state.json` | last selection, recent OpenCode folders (managed by the app) |
 | `config/logs/server.log` | log of the last server run |
 
-Set `LLAMA_LAUNCHER_CONFIG_DIR` to keep them somewhere else.
+Set `LLAMA_LAUNCHER_CONFIG_DIR` (settings) or `LLAMA_LAUNCHER_DATA_DIR` (engines) to keep them somewhere else.
 Press **⟳** in the app after editing a file by hand.
 
 ### `models.json`

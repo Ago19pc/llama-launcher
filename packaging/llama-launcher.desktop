@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Llama Launcher
+Comment=Launch local models with llama.cpp
+Exec=llama-launcher
+Icon=llama-launcher
+Terminal=false
+Categories=Development;
+Keywords=llama;llm;ai;gguf;
+StartupWMClass=llama-launcher
