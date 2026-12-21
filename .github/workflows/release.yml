@@ -1,10 +1,11 @@
 # Builds the ready-to-run files. Pushing a tag like v0.2.0 also publishes them as a GitHub Release.
-# "Run workflow" on the Actions tab only builds them (download from the run's Artifacts).
+# "Run workflow" on the Actions tab, or a push to the build-test branch, only builds them (download from the run's Artifacts).
 name: Release
 
 on:
   push:
     tags: ["v*"]
+    branches: ["build-test"]   # builds only, never publishes
   workflow_dispatch:
 
 permissions:
@@ -21,6 +22,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          set +e
           python packaging/build.py exe 2>&1 | tee build.log; rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then tail -n 25 build.log | sed 's/^/::error::/'; fi
           exit $rc
@@ -37,6 +39,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          set +e
           python packaging/build.py macapp 2>&1 | tee build.log; rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then tail -n 25 build.log | sed 's/^/::error::/'; fi
           exit $rc
@@ -51,6 +54,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          set +e
           packaging/build-appimage.sh 2>&1 | tee build.log; rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then tail -n 25 build.log | sed 's/^/::error::/'; fi
           exit $rc
