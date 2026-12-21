@@ -8,4 +8,5 @@ build/
 dist/
 /engines/
 /voice/
+/control.json
 /llama_launcher/_build.json
