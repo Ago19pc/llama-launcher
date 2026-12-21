@@ -1,0 +1,77 @@
+# Builds the Kokoro voice engine for each OS. A tag like kokoro-v1.0.0 publishes it as a
+# pre-release (so it never shows up as the app's "latest" release); the build-test branch
+# and "Run workflow" only build it.
+name: Kokoro engine
+
+on:
+  push:
+    tags: ["kokoro-v*"]
+    branches: ["build-test"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, container: "ubuntu:22.04" }
+          - { os: windows-latest }
+          - { os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    steps:
+      - name: Python in the Ubuntu 22.04 container
+        if: matrix.container
+        run: |
+          apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            python3 python3-venv python3-pip libpython3-dev ca-certificates curl binutils
+          python3 -m venv /venv && echo "/venv/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: ${{ !matrix.container }}
+        with: { python-version: "3.12" }
+      - run: python -m pip install -r kokoro_engine/requirements.txt
+      - name: Build
+        shell: bash
+        run: |
+          set +e
+          python kokoro_engine/build.py 2>&1 | tee build.log; rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then python -c "import sys;t=open('build.log',errors='replace').read().splitlines()[-12:];print('::error::'+'%0A'.join(l.replace('%','%25') for l in t))"; fi
+          exit $rc
+      - name: Smoke test (speak one English and one Italian sentence)
+        shell: bash
+        run: |
+          set -e
+          mkdir -p smoke && cd smoke
+          curl -fsSL -o model.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx
+          curl -fsSL -o voices.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+          ENG=../build/kokoro/dist/kokoro-engine/kokoro-engine
+          $ENG --version
+          $ENG --model model.onnx --voices voices.bin --say "The tests pass." --voice af_heart --lang en-us --out en.wav
+          $ENG --model model.onnx --voices voices.bin --say "I test passano." --voice if_sara --lang it --out it.wav
+          python -c "import wave;[print(f, round(wave.open(f).getnframes()/24000,2),'s') for f in ('en.wav','it.wav')]"
+      - uses: actions/upload-artifact@v4
+        with: { name: "kokoro-${{ matrix.os }}", path: dist/kokoro/*, if-no-files-found: error }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/kokoro-v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - name: Publish as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd files && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" files/* --prerelease \
+            --title "Kokoro voice engine ${GITHUB_REF_NAME#kokoro-v}" \
+            --notes "Text-to-speech engine that Llama Launcher downloads from 🧰 Tools → Voice. You don't need to download it by hand. GPL-3.0 (it includes phonemizer and espeak-ng); see NOTICE.txt inside. Source: kokoro_engine/ in this repository."
