@@ -210,11 +210,15 @@ def opencode_home_bin() -> Path:
     return Path.home() / ".opencode" / "bin" / ("opencode" + EXE)
 
 
-def opencode_release() -> dict:
+def opencode_release(desktop: bool = False) -> dict:
     rel = _gh(f"repos/{OPENCODE_REPO}/releases/latest")
     assets = {a["name"]: {"url": a["browser_download_url"], "size": a["size"]} for a in rel.get("assets", [])}
     os_, arch = sys.platform, _arch()
-    if os_.startswith("linux"):
+    if desktop:
+        name = {"linux": f"opencode-desktop-linux-{'x86_64' if arch == 'x64' else arch}.AppImage",
+                "darwin": f"opencode-desktop-mac-{arch}.zip",
+                "win32": f"opencode-desktop-win-{arch}.exe"}.get("linux" if os_.startswith("linux") else os_)
+    elif os_.startswith("linux"):
         baseline = "avx2" not in Path("/proc/cpuinfo").read_text() if arch == "x64" and Path("/proc/cpuinfo").exists() else False
         musl = not Path("/lib/x86_64-linux-gnu/libc.so.6").exists() and not Path("/lib64/libc.so.6").exists() \
             and not Path("/lib/aarch64-linux-gnu/libc.so.6").exists()
@@ -224,10 +228,48 @@ def opencode_release() -> dict:
     elif os_ == "win32":
         name = f"opencode-windows-{arch}.zip"
     else:
+        name = None
+    if not name:
         raise RuntimeError(f"No OpenCode build for {os_}")
     if name not in assets:
         raise RuntimeError(f"OpenCode release {rel['tag_name']} has no {name}")
     return {"tag": rel["tag_name"], "name": name, **assets[name]}
+
+
+def install_opencode_desktop(download_dir: Path, archive: str) -> str:
+    """Install the desktop app without admin rights. Returns where it went."""
+    src = download_dir / archive
+    if archive.endswith(".AppImage"):
+        from .terminal import appimage_path
+        target = appimage_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), target)
+        target.chmod(0o755)
+        apps = Path.home() / ".local/share/applications"
+        apps.mkdir(parents=True, exist_ok=True)
+        (apps / "opencode-desktop-appimage.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=OpenCode\nComment=AI coding agent\n"
+            f"Exec=\"{target}\" %u\nIcon=utilities-terminal\nTerminal=false\nCategories=Development;\n"
+            "MimeType=x-scheme-handler/opencode;\n", encoding="utf-8")
+        return str(target)
+    if archive.endswith(".zip"):  # macOS: OpenCode.app into ~/Applications
+        tmp = download_dir / "opencode-desktop.tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        _safe_extract(src, tmp)
+        app = next(iter(tmp.rglob("*.app")), None)
+        if not app:
+            raise RuntimeError("No .app found in the download")
+        target = Path.home() / "Applications" / "OpenCode.app"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.move(str(app), target)
+        subprocess.run(["chmod", "-R", "u+x", str(target / "Contents" / "MacOS")], check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+        src.unlink(missing_ok=True)
+        return str(target)
+    # Windows: run the vendor's installer
+    subprocess.Popen([str(src)])
+    return "the OpenCode installer was started"
 
 
 def install_opencode(download_dir: Path, archive: str) -> Path:

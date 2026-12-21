@@ -372,12 +372,18 @@
 
 <dialog id="dlg-opencode" class="dialog">
   <form method="dialog" autocomplete="off">
-    <h3>Open OpenCode in…</h3>
+    <h3>Open OpenCode</h3>
+    <div class="seg" id="oc-mode">
+      <button type="button" data-mode="desktop">🖥 App</button>
+      <button type="button" data-mode="terminal">⌨ Terminal</button>
+    </div>
+    <p class="muted small" id="oc-mode-note"></p>
     <div id="oc-warning" class="note" hidden></div>
     <div id="oc-recent" class="recent-list"></div>
     <div class="dialog-actions">
       <button type="button" class="btn ghost" data-close>Cancel</button>
       <div class="spacer"></div>
+      <button type="button" class="btn ghost" id="btn-oc-app" hidden>Just open the app</button>
       <button type="button" class="btn primary" id="btn-oc-browse">Choose folder…</button>
     </div>
   </form>
@@ -436,7 +442,8 @@
       <div class="dialog-actions">
         <button type="button" class="btn ghost" id="btn-connect-oc" title="Add Llama Launcher's server to OpenCode's config">Connect OpenCode to Llama Launcher</button>
         <div class="spacer"></div>
-        <button type="button" class="btn primary" id="btn-install-oc">Install OpenCode</button>
+        <button type="button" class="btn ghost" id="btn-install-oc">Install terminal version</button>
+        <button type="button" class="btn primary" id="btn-install-oc-app">Install desktop app</button>
       </div>
     </section>
   </form>

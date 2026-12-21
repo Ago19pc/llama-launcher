@@ -81,7 +81,7 @@ class Api:
             "status": self._manager.status(),
             "vram_mib": self._vram,
             "theme": self._theme,
-            "opencode": terminal.find_opencode(),
+            "opencode": terminal.find_opencode() or (terminal.find_opencode_desktop() or [None])[0],
             "recent_folders": [f for f in st.get("recent_folders", []) if Path(f).is_dir()],
             "last": st.get("last", {}),
             "platform": sys.platform,
@@ -244,6 +244,7 @@ class Api:
                       "version": installer.server_version(server_path) if found else None,
                       "managed": ours, "engine": engine if ours else None},
             "opencode": {"path": oc, "version": installer.opencode_version(oc) if oc else None,
+                         "desktop": " ".join(terminal.find_opencode_desktop() or []) or None,
                          "config": str(installer.opencode_config_path()),
                          "config_exists": installer.opencode_config_path().exists()},
         }
@@ -314,20 +315,23 @@ class Api:
         return {"path": str(final)}
 
     # ------------------------------------------------------- tools: OpenCode
-    def install_opencode(self):
+    def install_opencode(self, variant="cli"):
         try:
-            rel = installer.opencode_release()
+            desktop = variant == "desktop"
+            rel = installer.opencode_release(desktop=desktop)
+            label = f"OpenCode {'desktop app' if desktop else 'terminal'} {rel['tag']}"
             job = self._downloads.start_urls(
                 [{"url": rel["url"], "name": rel["name"], "size": rel["size"]}], self.ENGINES / "_downloads",
-                extra={"kind": "opencode", "archive": rel["name"], "label": f"OpenCode {rel['tag']}"},
-                label=f"OpenCode {rel['tag']}")
+                extra={"kind": "opencode", "variant": variant, "archive": rel["name"], "label": label}, label=label)
             return _ok(id=job)
         except Exception as e:
             return _err(e)
 
     def _finish_opencode(self, job):
-        path = installer.install_opencode(Path(job["dest"]), job["extra"]["archive"])
-        return {"path": str(path)}
+        x = job["extra"]
+        if x.get("variant") == "desktop":
+            return {"path": installer.install_opencode_desktop(Path(job["dest"]), x["archive"])}
+        return {"path": str(installer.install_opencode(Path(job["dest"]), x["archive"]))}
 
     def connect_opencode(self, port, alias):
         try:
@@ -478,22 +482,32 @@ class Api:
     def opencode_check(self):
         st = self._manager.status()
         port = st.get("port")
-        return {"path": terminal.find_opencode(),
-                "port": port,
+        cli, desktop = terminal.find_opencode(), terminal.find_opencode_desktop()
+        mode = config.load_state().get("opencode_mode")
+        if mode not in ("desktop", "terminal") or (mode == "desktop" and not desktop) or (mode == "terminal" and not cli):
+            mode = "desktop" if desktop else "terminal"
+        return {"path": cli, "desktop": bool(desktop), "mode": mode, "port": port,
                 "config_matches": terminal.opencode_config_mentions_port(port) if port else None}
 
-    def launch_opencode(self, folder):
+    def launch_opencode(self, folder, mode="terminal"):
         try:
-            exe = terminal.find_opencode()
-            if not exe:
-                raise RuntimeError("OpenCode is not installed (opencode not found on PATH)")
-            folder = str(Path(folder).expanduser())
-            if not Path(folder).is_dir():
-                raise RuntimeError(f"Folder not found: {folder}")
-            terminal.open_in_terminal([exe], folder)
+            if folder:
+                folder = str(Path(folder).expanduser())
+                if not Path(folder).is_dir():
+                    raise RuntimeError(f"Folder not found: {folder}")
+            if mode == "desktop":
+                terminal.launch_opencode_desktop(folder)
+            else:
+                exe = terminal.find_opencode()
+                if not exe:
+                    raise RuntimeError("The terminal version of OpenCode is not installed (see 🧰 Tools)")
+                if not folder:
+                    raise RuntimeError("Choose a project folder")
+                terminal.open_in_terminal([exe], folder)
             st = config.load_state()
-            recent = [folder] + [f for f in st.get("recent_folders", []) if f != folder]
-            st["recent_folders"] = recent[:8]
+            st["opencode_mode"] = mode
+            if folder:
+                st["recent_folders"] = ([folder] + [f for f in st.get("recent_folders", []) if f != folder])[:8]
             config.save_state(st)
             return _ok()
         except Exception as e:

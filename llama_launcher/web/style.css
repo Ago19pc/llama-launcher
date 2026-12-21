@@ -597,3 +597,10 @@ input[type="checkbox"] { accent-color: var(--accent); }
   content: ""; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 50%;
   background: var(--bad); box-shadow: 0 0 0 2px var(--bg-elev);
 }
+
+/* App / Terminal switch */
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--bg); border: 1px solid var(--border); align-self: flex-start; }
+.seg button { border: 0; background: transparent; color: var(--fg-muted); font: inherit; font-weight: 600; padding: 6px 14px; border-radius: 8px; cursor: pointer; }
+.seg button.on { background: var(--accent); color: var(--accent-fg, #fff); }
+.seg button:disabled { opacity: .4; cursor: not-allowed; }
+#oc-mode-note { margin: 2px 0 0; }

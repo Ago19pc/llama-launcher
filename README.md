@@ -20,8 +20,8 @@ Pick a model from a gallery, choose or tweak a configuration, press **Start**, a
 - **Model details read from the GGUF file**: architecture, parameters, quantization, maximum context
 - **Auto-fit**: let llama-server size GPU layers and context to your memory (`-fit`)
 - **One-click setup**: download a prebuilt llama.cpp for your hardware (CUDA, Vulkan, ROCm, Metal or CPU,
-  picked for you) and install or update OpenCode, from the 🧰 Tools window or the first-run screen
-- **OpenCode** launcher connected to the running server, and a button that adds the server to OpenCode's config
+  picked for you) and install OpenCode (terminal version, desktop app, or both), from the 🧰 Tools window or the first-run screen
+- **OpenCode** launcher (desktop app or terminal, your choice) connected to the running server, and a button that adds the server to OpenCode's config
 - Live server log in the app, or popped out to a terminal
 - Light/dark mode and accent color follow your system, live (Linux, Windows, macOS)
 - Everything is plain JSON you can edit by hand, or with the **＋** buttons in the app

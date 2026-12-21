@@ -737,8 +737,28 @@ $("#btn-log-popout").addEventListener("click", async () => {
 });
 
 /* ============================================================== opencode */
+let ocMode = "terminal";
+let ocCheck = null;
+function setOcMode(mode) {
+  ocMode = mode;
+  $$("#oc-mode button").forEach(b => {
+    const avail = b.dataset.mode === "desktop" ? ocCheck.desktop : !!ocCheck.path;
+    b.disabled = !avail;
+    b.title = avail ? "" : "Not installed: get it from 🧰 Tools";
+    b.classList.toggle("on", b.dataset.mode === mode);
+  });
+  $("#oc-mode-note").textContent = mode === "desktop"
+    ? "Opens the OpenCode app, with no terminal. If it doesn't open the folder you pick, switch project inside the app."
+    : "Opens OpenCode in a terminal window, inside the folder you pick.";
+  $("#btn-oc-app").hidden = mode !== "desktop";
+}
+$$("#oc-mode button").forEach(b => b.addEventListener("click", () => setOcMode(b.dataset.mode)));
+$("#btn-oc-app").addEventListener("click", () => launchOpencode(null));
+
 $("#btn-opencode").addEventListener("click", async () => {
   const check = await api().opencode_check();
+  ocCheck = check;
+  setOcMode(check.mode);
   const warn = $("#oc-warning");
   if (check.config_matches !== true && lastState) {
     const alias = lastState.alias || "local";
@@ -774,11 +794,11 @@ $("#btn-oc-browse").addEventListener("click", async () => {
 });
 
 async function launchOpencode(folder) {
-  const r = await api().launch_opencode(folder);
+  const r = await api().launch_opencode(folder, ocMode);
   if (!r.ok) return toast(r.error, true);
   $("#dlg-opencode").close();
-  S.recent_folders = [folder, ...S.recent_folders.filter(f => f !== folder)].slice(0, 8);
-  toast("OpenCode launched");
+  if (folder) S.recent_folders = [folder, ...S.recent_folders.filter(f => f !== folder)].slice(0, 8);
+  toast(ocMode === "desktop" ? "OpenCode app opening…" : "OpenCode launched");
 }
 
 /* ================================================================ topbar */
@@ -1171,8 +1191,11 @@ function renderToolsState(t) {
     : `${L.managed && L.engine ? `Installed by Llama Launcher: ${L.engine.tag} · ${L.engine.backend}` : "Using your own build"} · version ${L.version || "?"}`;
   $("#tool-llama-status").title = L.path || "";
   const O = t.opencode;
-  $("#tool-oc-status").textContent = O.path ? `${O.version || "installed"} · ${O.path}` : "Not installed";
-  $("#btn-install-oc").textContent = O.path ? "Update OpenCode" : "Install OpenCode";
+  $("#tool-oc-status").innerHTML = `Terminal: ${O.path ? esc(`${O.version || "installed"} · ${O.path}`) : "not installed"}<br>
+    Desktop app: ${O.desktop ? esc(O.desktop) : "not installed"}`;
+  $("#btn-install-oc").textContent = O.path ? "Update terminal version" : "Install terminal version";
+  $("#btn-install-oc-app").textContent = O.desktop ? "Reinstall desktop app" : "Install desktop app";
+  $("#btn-install-oc-app").className = "btn " + (O.desktop ? "ghost" : "primary");
   $("#tool-oc-note").textContent = O.path
     ? "“Connect” adds this app's server to OpenCode's config (a backup is kept), so OpenCode uses your local model."
     : "OpenCode is a coding agent for the terminal. Install it, then use the OpenCode button once a model is running.";
@@ -1219,8 +1242,16 @@ $("#btn-install-llama").addEventListener("click", async () => {
   toast("Downloading llama.cpp…");
 });
 
+$("#btn-install-oc-app").addEventListener("click", async () => {
+  const r = await api().install_opencode("desktop");
+  if (!r.ok) return toast(r.error, true);
+  $("#dlg-tools").close();
+  showView("models");
+  toast("Downloading the OpenCode desktop app…");
+});
+
 $("#btn-install-oc").addEventListener("click", async () => {
-  const r = await api().install_opencode();
+  const r = await api().install_opencode("cli");
   if (!r.ok) return toast(r.error, true);
   $("#dlg-tools").close();
   showView("models");

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -71,16 +72,70 @@ def follow_file_command(path: str) -> list[str]:
     return ["tail", "-n", "300", "-F", path]
 
 
+def appimage_path() -> Path:
+    """Where Llama Launcher puts the OpenCode desktop AppImage on Linux."""
+    return Path.home() / "Applications" / "OpenCode.AppImage"
+
+
+def find_opencode_desktop() -> list[str] | None:
+    """Command that starts the OpenCode desktop app, or None."""
+    if sys.platform == "darwin":
+        for p in (Path("/Applications/OpenCode.app"), Path.home() / "Applications" / "OpenCode.app"):
+            if p.exists():
+                return ["open", "-a", str(p)]
+        return None
+    if sys.platform == "win32":
+        for base in (os.environ.get("LOCALAPPDATA", ""), os.environ.get("ProgramFiles", "")):
+            for sub in ("Programs/OpenCode/OpenCode.exe", "OpenCode/OpenCode.exe"):
+                p = Path(base) / sub
+                if base and p.is_file():
+                    return [str(p)]
+        return None
+    if appimage_path().is_file():
+        return [str(appimage_path())]
+    dirs = [Path.home() / ".local/share/applications", Path("/usr/share/applications"),
+            Path("/var/lib/flatpak/exports/share/applications"),
+            Path.home() / ".local/share/flatpak/exports/share/applications"]
+    for d in dirs:
+        for f in sorted(d.glob("*opencode*.desktop")):
+            try:
+                text = f.read_text(errors="ignore")
+            except OSError:
+                continue
+            if "x-scheme-handler/opencode" not in text and "desktop" not in f.name.lower():
+                continue
+            m = re.search(r"^Exec=(.+)$", text, re.M)
+            if m:
+                argv = [a for a in shlex.split(m[1]) if not re.fullmatch(r"%[a-zA-Z]", a)]
+                if argv:
+                    return argv
+    return None
+
+
 def find_opencode() -> str | None:
-    exe = shutil.which("opencode")
-    if exe:
-        return exe
-    # default location of opencode's install script
+    """The terminal (CLI) version of OpenCode. The desktop app may also be called opencode, so skip it."""
     for p in (Path.home() / ".opencode" / "bin" / "opencode",
               Path.home() / ".opencode" / "bin" / "opencode.exe"):
         if p.is_file():
             return str(p)
+    exe = shutil.which("opencode")
+    desktop = find_opencode_desktop()
+    if exe and not (desktop and Path(desktop[0]).resolve() == Path(exe).resolve()):
+        return exe
     return None
+
+
+def launch_opencode_desktop(folder: str | None) -> None:
+    argv = find_opencode_desktop()
+    if not argv:
+        raise RuntimeError("The OpenCode desktop app is not installed")
+    cwd = folder if folder and Path(folder).is_dir() else str(Path.home())
+    kw = {"cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if os.name == "nt":
+        kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen(argv, **kw)
 
 
 def opencode_config_mentions_port(port: int) -> bool | None:
