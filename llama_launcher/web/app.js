@@ -2029,7 +2029,7 @@ $("#btn-v-test").addEventListener("click", async () => {
 
 
 /* ================================================================ voice mode */
-const VP_STATES = { stopped: "Off", starting: "Starting…", listening: "Listening", transcribing: "Writing it down…",
+const VP_STATES = { stopped: "Off", starting: "Starting…", listening: "Listening", recording: "Recording…", transcribing: "Writing it down…",
   working: "OpenCode is working", speaking: "Speaking", error: "Error" };
 let vpTimer = null, vpRunning = false;
 
@@ -2047,6 +2047,9 @@ async function openVoicePanel() {
       $("#vp-setup").onclick = e => { e.preventDefault(); openTools(); };
     }
   }
+  if (st.ok) setVoiceMode(st.settings.mode, false);
+  const sc = await api().voice_shortcut();
+  if (sc.ok) renderShortcut(sc);
   const r = await api().voice_sessions();
   const sel = $("#vp-session"), keep = sel.value;
   sel.innerHTML = `<option value="auto">The OpenCode session I looked at last</option>` + (r.ok ? r.sessions.map(x =>
@@ -2068,7 +2071,14 @@ function renderVoicePanel(v) {
   btn.title = v.running ? `Voice: ${VP_STATES[state] || state}` : "Voice: talk to OpenCode";
   $("#vp-toggle").textContent = v.running ? "Stop voice" : "Start voice";
   $("#vp-toggle").classList.toggle("primary", !v.running);
-  $("#vp-hush").hidden = state !== "speaking";
+  $("#vp-hush").hidden = state !== "speaking" || vpMode === "ptt";
+  if (v.mode && v.mode !== vpMode) setVoiceMode(v.mode, false);
+  const ptt = $("#vp-ptt");
+  ptt.disabled = !v.running || ["starting", "transcribing", "working"].includes(state);
+  ptt.classList.toggle("down", state === "recording");
+  ptt.textContent = !v.running ? "Start voice first" : state === "recording" ? "Recording… release to send"
+    : state === "speaking" ? "Hold to talk (stops the answer)" : state === "working" ? "OpenCode is working…" : "Hold to talk";
+  if (v.running && state === "listening" && vpMode === "ptt") $("#vp-state").textContent = "Ready";
   $("#vp-session").disabled = $("#vp-lang").disabled = v.running;
   $("#vp-talk").hidden = !(v.heard || v.said);
   $("#vp-heard").textContent = v.heard || "–";
@@ -2100,4 +2110,74 @@ $("#vp-toggle").addEventListener("click", async () => {
   if (!r.ok) { $("#vp-error").hidden = false; $("#vp-error").textContent = "⚠ " + r.error; return; }
   renderVoicePanel(r);
   vpPoll();
+});
+
+
+/* ---------------------------------------------------------- push to talk */
+let vpMode = "auto";
+function setVoiceMode(mode, save = true) {
+  vpMode = mode;
+  document.querySelectorAll('input[name="vp-mode"]').forEach(r => { r.checked = r.value === mode; });
+  $("#vp-ptt").hidden = $("#vp-keys").hidden = mode !== "ptt";
+  $("#vp-hint").hidden = mode === "ptt";
+  $("#vp-hint").textContent = "Speak, then pause: what you said is sent to OpenCode when you stop talking, and the answer is read aloud in short. The microphone is off while it talks.";
+  if (save) api().voice_mode(mode);
+}
+document.querySelectorAll('input[name="vp-mode"]').forEach(r => r.addEventListener("change", e => setVoiceMode(e.target.value)));
+
+function renderShortcut(sc) {
+  $("#vp-cmd").textContent = sc.command;
+  $("#vp-cmd-box").hidden = false;
+  const btn = $("#vp-shortcut");
+  btn.hidden = !sc.gnome;
+  if (sc.gnome && sc.shortcut && sc.shortcut.set) {
+    $("#vp-keys-where").textContent = "Works in every app (GNOME shortcut).";
+    btn.textContent = "Remove the GNOME shortcut";
+    btn.dataset.on = "1";
+  } else {
+    $("#vp-keys-where").textContent = "Works while Llama Launcher is in front.";
+    btn.textContent = "Make it work in every app";
+    btn.dataset.on = "";
+  }
+}
+$("#vp-shortcut").addEventListener("click", async () => {
+  const on = !$("#vp-shortcut").dataset.on;
+  const r = await api().voice_gnome_shortcut(on);
+  if (!r.ok) return toast(r.error, true);
+  toast(on ? "Ctrl+Alt+Space now works in every app" : "GNOME shortcut removed");
+  const sc = await api().voice_shortcut();
+  if (sc.ok) renderShortcut(sc);
+});
+$("#vp-cmd-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("#vp-cmd").textContent); toast("Copied"); } catch (e) { toast("Select it and copy it by hand", true); }
+});
+
+// the big button: hold to talk (mouse, touch or pen)
+const pttBtn = $("#vp-ptt");
+let pttHeld = false;
+pttBtn.addEventListener("pointerdown", e => {
+  if (pttBtn.disabled) return;
+  e.preventDefault();
+  pttBtn.setPointerCapture(e.pointerId);
+  pttHeld = true;
+  pttBtn.classList.add("down");
+  api().voice_ptt("down").then(vpPoll);
+});
+const pttRelease = () => {
+  if (!pttHeld) return;
+  pttHeld = false;
+  pttBtn.classList.remove("down");
+  api().voice_ptt("up").then(vpPoll);
+};
+pttBtn.addEventListener("pointerup", pttRelease);
+pttBtn.addEventListener("pointercancel", pttRelease);
+pttBtn.addEventListener("lostpointercapture", pttRelease);
+
+// Ctrl+Alt+Space: press to start, again to send (same as the system shortcut)
+document.addEventListener("keydown", e => {
+  if (!(e.ctrlKey && e.altKey && e.code === "Space") || e.repeat) return;
+  e.preventDefault();
+  if (!vpRunning) { openVoicePanel(); return; }
+  if (vpMode !== "ptt") setVoiceMode("ptt");
+  api().voice_ptt("toggle").then(vpPoll);
 });

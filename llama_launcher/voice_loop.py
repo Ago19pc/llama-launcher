@@ -368,6 +368,8 @@ class Voice:
         self.say_txt = PHRASES.get(self.lang, PHRASES["en"])
         self.stop = threading.Event()
         self.hush = threading.Event()       # stops the current reply being read aloud
+        self.ptt_on = threading.Event()     # push-to-talk button is down
+        self.mode = args.mode
         self.procs = []
         self.state = ""
 
@@ -442,32 +444,80 @@ class Voice:
         if answer and not self.stop.is_set():
             self.say(answer, mic)
 
+    # push-to-talk: "down"/"up" (hold) or "toggle" (press once to start, again to send)
+    def ptt(self, action: str) -> None:
+        if action == "toggle":
+            action = "up" if self.ptt_on.is_set() else "down"
+        if action == "down":
+            if self.state == "speaking":
+                self.hush.set()                  # talking over the answer stops it
+            elif self.state not in ("listening", "speaking"):
+                emit(event="busy", state=self.state)
+                return
+            self.ptt_on.set()
+            emit(event="state", state="recording")
+        elif self.ptt_on.is_set():
+            self.ptt_on.clear()
+
+    def set_mode(self, mode: str) -> None:
+        if mode in ("auto", "ptt") and mode != self.mode:
+            self.mode = mode
+            self.ptt_on.clear()
+            emit(event="mode", mode=mode)
+
+    def _turn(self, pcm: bytes, mic: Mic) -> None:
+        mic.muted.set()                          # one turn at a time
+        try:
+            self.handle(pcm, mic)
+        except Exception as e:
+            emit(event="error", message=str(e))
+        finally:
+            mic.drain()
+            mic.muted.clear()
+        if not self.stop.is_set():
+            self.set_state("listening")
+            if self.ptt_on.is_set():             # pressed again while it was speaking
+                emit(event="state", state="recording")
+
     def run_mic(self):
         mic = Mic(self.args.device)
         emit(event="mic", rate=mic.rate)
         ep = Endpointer()
-        self.say(self.say_txt["ready"], mic)
+        if self.mode == "auto":
+            self.say(self.say_txt["ready"], mic)
         self.set_state("listening")
+        pre: list[bytes] = []
+        rec: list[bytes] | None = None
+        max_frames = 60 * 1000 // FRAME_MS
         try:
             while not self.stop.is_set():
                 try:
                     frame = mic.q.get(timeout=0.3)
                 except queue.Empty:
+                    frame = None
+                if self.mode == "ptt":
+                    if self.ptt_on.is_set() and frame is not None:
+                        if rec is None:
+                            rec = list(pre)      # keep 300 ms from before the press
+                        rec.append(frame)
+                        if len(rec) >= max_frames:
+                            self.ptt_on.clear()
+                    elif not self.ptt_on.is_set() and rec is not None:
+                        pcm, rec = b"".join(rec), None
+                        if len(pcm) >= FRAME * 2 * (400 // FRAME_MS + 10):
+                            self._turn(pcm, mic)
+                        else:
+                            self.set_state("listening")
+                    if frame is not None:
+                        pre = (pre + [frame])[-10:]
+                    continue
+                rec = None
+                if frame is None:
                     continue
                 pcm = ep.feed(frame)
-                if pcm is None:
-                    continue
-                mic.muted.set()              # one turn at a time
-                try:
-                    self.handle(pcm, mic)
-                except Exception as e:
-                    emit(event="error", message=str(e))
-                finally:
-                    mic.drain()
-                    mic.muted.clear()
+                if pcm is not None:
+                    self._turn(pcm, mic)
                     ep.reset()
-                if not self.stop.is_set():
-                    self.set_state("listening")
         finally:
             mic.close()
 
@@ -501,6 +551,7 @@ def main(argv=None) -> int:
     p.add_argument("--session", default="auto")
     p.add_argument("--language")
     p.add_argument("--device", default=None)
+    p.add_argument("--mode", choices=["auto", "ptt"], default="auto", help="auto: always listening; ptt: push to talk")
     p.add_argument("--from-wav", help="test: use this WAV instead of the microphone")
     p.add_argument("--no-opencode", action="store_true", help="test: answer by reading back what was heard")
     p.add_argument("--mute", action="store_true", help="test: make the speech but don't play it")
@@ -520,6 +571,10 @@ def main(argv=None) -> int:
                 break
             if cmd == "hush":
                 v.hush.set()
+            elif cmd.startswith("ptt-"):
+                v.ptt(cmd[4:])
+            elif cmd.startswith("mode "):
+                v.set_mode(cmd[5:])
         v.stop.set()
         v.hush.set()
 

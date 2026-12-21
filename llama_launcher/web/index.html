@@ -353,6 +353,19 @@
     <select id="vp-session"><option value="auto">The OpenCode session I looked at last</option></select></label>
   <label class="vp-field" id="vp-lang-row" hidden>I speak
     <select id="vp-lang"></select></label>
+  <div class="vp-mode" role="radiogroup" aria-label="How it listens">
+    <label><input type="radio" name="vp-mode" value="auto"> Always listening</label>
+    <label><input type="radio" name="vp-mode" value="ptt"> Push to talk</label>
+  </div>
+  <button type="button" class="vp-ptt" id="vp-ptt" hidden>Hold to talk</button>
+  <div class="vp-keys muted small" id="vp-keys" hidden>
+    <span>Or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> to start, and again to send.
+    <span id="vp-keys-where">Works while Llama Launcher is in front.</span></span>
+    <button type="button" class="btn ghost small" id="vp-shortcut" hidden>Make it work in every app</button>
+    <details id="vp-cmd-box" hidden><summary>Use another key or system</summary>
+      Bind a system keyboard shortcut to this command: <code id="vp-cmd"></code>
+      <button type="button" class="btn ghost small" id="vp-cmd-copy">Copy</button></details>
+  </div>
   <div class="vp-talk" id="vp-talk" hidden>
     <div class="vp-line"><span class="vp-who">You</span><span id="vp-heard" class="muted">–</span></div>
     <div class="vp-line"><span class="vp-who">OpenCode</span><span id="vp-said" class="muted">–</span></div>

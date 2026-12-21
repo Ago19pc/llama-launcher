@@ -16,7 +16,7 @@ from pathlib import Path
 
 import webview
 
-from . import __version__, chat, config, hf, installer, memory, metrics, server, terminal, theme, updater, voice
+from . import __version__, chat, config, control, hf, installer, memory, metrics, server, terminal, theme, updater, voice
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -508,6 +508,54 @@ class Api:
         self._voice.send("hush")
         return _ok()
 
+    def voice_ptt(self, action="toggle"):
+        """Push-to-talk from the panel button or a key: down, up or toggle."""
+        if not self._voice.running():
+            return _err("Voice isn't on")
+        self._voice.send(f"ptt-{action}")
+        return _ok()
+
+    def voice_mode(self, mode):
+        if mode not in ("auto", "ptt"):
+            return _err("Unknown mode")
+        voice.save_settings({"mode": mode})
+        self._voice.send(f"mode {mode}")
+        return _ok(mode=mode)
+
+    def voice_shortcut(self):
+        """The command a system keyboard shortcut should run, and whether GNOME can be set up for it."""
+        import shutil
+        gnome = sys.platform.startswith("linux") and bool(shutil.which("gsettings")) and \
+            "gnome" in (os.environ.get("XDG_CURRENT_DESKTOP", "") + os.environ.get("DESKTOP_SESSION", "")).lower()
+        return _ok(command=control.command_line(), gnome=gnome,
+                   shortcut=control.gnome_shortcut_state() if gnome else None)
+
+    def voice_gnome_shortcut(self, on=True):
+        try:
+            st = control.set_gnome_shortcut() if on else control.remove_gnome_shortcut()
+            return _ok(shortcut=st)
+        except Exception as e:
+            return _err(e)
+
+    def _control(self, cmd):
+        """Commands from `llama-launcher --ptt` (a system keyboard shortcut)."""
+        if cmd == "voice-stop":
+            self._voice.stop()
+            return "ok"
+        if not self._voice.running():
+            if cmd in ("ptt-up",):
+                return "ok"
+            try:
+                self._voice.start("auto", None)
+                return "starting"
+            except Exception as e:
+                return str(e)
+        if cmd.startswith("ptt-"):
+            if voice.settings()["mode"] != "ptt":
+                self.voice_mode("ptt")
+            self._voice.send(cmd)
+        return "ok"
+
     def voice_status(self):
         return _ok(**self._voice.status())
 
@@ -789,7 +837,14 @@ def main():
         text_select=True)
     api._window = window
 
+    try:
+        api._control_srv = control.serve(api._control)
+    except OSError:
+        api._control_srv = None
+
     def on_closing():
+        if api._control_srv:
+            control.close(api._control_srv)
         api._voice.stop()
         api._manager.stop()
 

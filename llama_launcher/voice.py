@@ -45,7 +45,7 @@ LANGUAGES = {
 }
 
 DEFAULTS = {"whisper_model": "small", "languages": ["en"], "language": "en",
-            "voices": {"en": "af_heart", "it": "if_sara"}, "stt_device": "auto"}
+            "voices": {"en": "af_heart", "it": "if_sara"}, "stt_device": "auto", "mode": "auto"}
 
 
 # ------------------------------------------------------------------- places
@@ -448,7 +448,7 @@ class VoiceRunner:
     def command(self, session: str, language: str | None) -> list[str]:
         import sys
         base = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "llama_launcher"]
-        cmd = [*base, "--voice", "--session", session or "auto"]
+        cmd = [*base, "--voice", "--session", session or "auto", "--mode", settings()["mode"]]
         if language:
             cmd += ["--language", language]
         return cmd
@@ -462,7 +462,7 @@ class VoiceRunner:
         kw = {}
         if os.name == "nt":
             kw["creationflags"] = 0x08000000
-        self.events, self.info = [], {"state": "starting", "session": None, "heard": None, "reply": None,
+        self.events, self.info = [], {"state": "starting", "mode": settings()["mode"], "session": None, "heard": None, "reply": None,
                                       "said": None, "error": None, "pids": {}}
         self.proc = subprocess.Popen(self.command(session, language), stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -490,6 +490,8 @@ class VoiceRunner:
                     self.info["reply"] = e.get("text")
                 elif kind == "session":
                     self.info["session"] = {k: e.get(k) for k in ("id", "title", "directory")}
+                elif kind == "mode":
+                    self.info["mode"] = e.get("mode")
                 elif kind == "pids":
                     self.info["pids"] = {"whisper": e.get("whisper"), "kokoro": e.get("kokoro")}
                 elif kind == "error":
