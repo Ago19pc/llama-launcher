@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llama-launcher"
-version = "0.2.2"
+version = "0.3.0"
 description = "A friendly desktop launcher for llama.cpp's llama-server"
 readme = "README.md"
 license = "MIT"
